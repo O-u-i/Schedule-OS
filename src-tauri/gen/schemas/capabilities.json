@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Personal Schedule OS main window permissions","local":true,"windows":["main"],"permissions":["core:default","sql:default","autostart:default","dialog:default","process:allow-restart"]}}
