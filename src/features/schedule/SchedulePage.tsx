@@ -1,0 +1,146 @@
+import { useMemo, useState } from "react";
+import { ProjectForm } from "../projects/ProjectForm";
+import { ProjectRail } from "../projects/ProjectRail";
+import { ProjectHistory } from "../projects/ProjectHistory";
+import type { Project } from "../projects/domain";
+import { useProjects } from "../projects/useProjects";
+import { useAnimationsEnabled } from "../settings/useAnimationsEnabled";
+import { MonthCalendar } from "./calendar/MonthCalendar";
+import { ArrangeDateDialog } from "./components/ArrangeDateDialog";
+import { DaySchedulePanel } from "./components/DaySchedulePanel";
+import { ScheduleEditor } from "./components/ScheduleEditor";
+import type { ProjectSchedule } from "./domain";
+import { scheduleService } from "./scheduleService";
+import { useScheduleWorkspace } from "./useScheduleWorkspace";
+import { toErrorMessage } from "../../shared/errors";
+
+interface EditorState {
+  project: Project;
+  date: string;
+  schedule?: ProjectSchedule;
+}
+
+export function SchedulePage() {
+  const projectsState = useProjects();
+  const workspace = useScheduleWorkspace();
+  const animationsEnabled = useAnimationsEnabled();
+  const [editingProject, setEditingProject] = useState<Project | "new" | null>(null);
+  const [arrangingProject, setArrangingProject] = useState<Project | null>(null);
+  const [editor, setEditor] = useState<EditorState | null>(null);
+  const [historyProject, setHistoryProject] = useState<Project | null>(null);
+  const [actionError, setActionError] = useState("");
+
+  const selectedSchedules = useMemo(
+    () => workspace.byDate.get(workspace.selectedDate) ?? [],
+    [workspace.byDate, workspace.selectedDate]
+  );
+
+  const openForProjectDate = async (project: Project, date: string) => {
+    setActionError("");
+    try {
+      const existing = await scheduleService.prepareDrop(project.id, date);
+      setEditor({ project, date, schedule: existing ?? undefined });
+    } catch (cause) {
+      setActionError(toErrorMessage(cause));
+    }
+  };
+
+  const onProjectDrop = (projectId: string, date: string) => {
+    const project = projectsState.projects.find((item) => item.id === projectId);
+    if (project) {
+      workspace.setSelectedDate(date);
+      void openForProjectDate(project, date);
+    }
+  };
+
+  const openSchedule = (schedule: ProjectSchedule) => {
+    const project = projectsState.projects.find((item) => item.id === schedule.projectId);
+    if (project) setEditor({ project, date: schedule.scheduledDate, schedule });
+  };
+
+  return (
+    <div className="schedule-page">
+      <header className="workspace-header">
+        <div>
+          <span className="eyebrow">安排</span>
+          <h1>把长期项目推进到每一天</h1>
+          <p>为项目设置当日阶段目标，再用实际进度更新项目的真实状态。</p>
+        </div>
+        <div className="calendar-toolbar" aria-label="切换月份">
+          <button className="icon-button" onClick={workspace.previousMonth} aria-label="上个月">‹</button>
+          <button className="button button--ghost" onClick={workspace.currentMonth}>今天</button>
+          <strong>{workspace.range.title}</strong>
+          <button className="icon-button" onClick={workspace.nextMonth} aria-label="下个月">›</button>
+        </div>
+      </header>
+
+      {(workspace.error || projectsState.error || actionError) && (
+        <div className="state-card state-card--error" role="alert">
+          {workspace.error || projectsState.error || actionError}
+        </div>
+      )}
+
+      <div className="schedule-layout">
+        <ProjectRail
+          projects={projectsState.projects}
+          loading={projectsState.loading}
+          animationsEnabled={animationsEnabled}
+          onCreate={() => setEditingProject("new")}
+          onEdit={setEditingProject}
+          onArrange={setArrangingProject}
+          onHistory={setHistoryProject}
+        />
+        <div className="calendar-workspace">
+          <MonthCalendar
+            range={workspace.range}
+            byDate={workspace.byDate}
+            selectedDate={workspace.selectedDate}
+            onSelectDate={workspace.setSelectedDate}
+            onProjectDrop={onProjectDrop}
+            onOpenSchedule={openSchedule}
+          />
+          <DaySchedulePanel
+            date={workspace.selectedDate}
+            schedules={selectedSchedules}
+            onOpen={openSchedule}
+          />
+        </div>
+      </div>
+
+      {editingProject && (
+        <ProjectForm
+          project={editingProject === "new" ? undefined : editingProject}
+          onClose={() => setEditingProject(null)}
+          onSaved={projectsState.reload}
+        />
+      )}
+      {arrangingProject && (
+        <ArrangeDateDialog
+          project={arrangingProject}
+          initialDate={workspace.selectedDate}
+          onClose={() => setArrangingProject(null)}
+          onChoose={(date) => {
+            const project = arrangingProject;
+            setArrangingProject(null);
+            workspace.setSelectedDate(date);
+            void openForProjectDate(project, date);
+          }}
+        />
+      )}
+      {editor && (
+        <ScheduleEditor
+          project={editor.project}
+          scheduledDate={editor.date}
+          schedule={editor.schedule}
+          onClose={() => setEditor(null)}
+          onSaved={async () => {
+            await Promise.all([workspace.reload(), projectsState.reload()]);
+          }}
+        />
+      )}
+      {historyProject && (
+        <ProjectHistory project={historyProject} onClose={() => setHistoryProject(null)} />
+      )}
+    </div>
+  );
+}

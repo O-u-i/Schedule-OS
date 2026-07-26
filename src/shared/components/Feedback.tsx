@@ -13,9 +13,7 @@ export function ErrorState({
     <div className="state-card state-card--error" role="alert">
       <span>{message}</span>
       {onRetry && (
-        <button className="button button--small" onClick={onRetry}>
-          重试
-        </button>
+        <button className="button button--small" onClick={onRetry}>重试</button>
       )}
     </div>
   );
@@ -36,4 +34,3 @@ export function EmptyState({
     </div>
   );
 }
-

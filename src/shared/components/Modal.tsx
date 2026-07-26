@@ -1,4 +1,4 @@
-import { useEffect, type PropsWithChildren } from "react";
+import { useEffect, useRef, type PropsWithChildren } from "react";
 
 interface ModalProps extends PropsWithChildren {
   title: string;
@@ -6,17 +6,27 @@ interface ModalProps extends PropsWithChildren {
 }
 
 export function Modal({ title, onClose, children }: ModalProps) {
+  const dialogRef = useRef<HTMLElement>(null);
+
   useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    requestAnimationFrame(() => {
+      dialogRef.current?.querySelector<HTMLElement>("input, button, select, textarea")?.focus();
+    });
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      previous?.focus();
+    };
   }, [onClose]);
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
       <section
+        ref={dialogRef}
         className="modal"
         role="dialog"
         aria-modal="true"
@@ -25,7 +35,7 @@ export function Modal({ title, onClose, children }: ModalProps) {
       >
         <header className="modal__header">
           <h2 id="modal-title">{title}</h2>
-          <button className="icon-button" onClick={onClose} aria-label="关闭">
+          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭">
             ×
           </button>
         </header>
@@ -34,4 +44,3 @@ export function Modal({ title, onClose, children }: ModalProps) {
     </div>
   );
 }
-

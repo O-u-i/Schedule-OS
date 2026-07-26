@@ -12,12 +12,27 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "Personal Schedule OS",
         "width": 1280,
         "height": 820,
         "minWidth": 980,
         "minHeight": 680,
         "center": true
+      },
+      {
+        "label": "widget",
+        "title": "今日推进",
+        "width": 340,
+        "height": 280,
+        "minWidth": 300,
+        "minHeight": 220,
+        "visible": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": true,
+        "shadow": true
       }
     ],
     "security": {
@@ -40,4 +55,3 @@
     }
   }
 }
-

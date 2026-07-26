@@ -6,9 +6,12 @@ interface ProjectRow {
   id: string;
   name: string;
   description: string;
-  progress: number;
-  task_count: number;
-  completed_count: number;
+  current_progress: number;
+  status: Project["status"];
+  color: Project["color"];
+  archived_at: string | null;
+  next_schedule_date: string | null;
+  next_target_progress: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -18,22 +21,34 @@ function mapProject(row: ProjectRow): Project {
     id: row.id,
     name: row.name,
     description: row.description,
-    progress: Number(row.progress),
-    taskCount: Number(row.task_count),
-    completedCount: Number(row.completed_count),
+    currentProgress: Number(row.current_progress),
+    status: row.status,
+    color: row.color,
+    archivedAt: row.archived_at,
+    nextScheduleDate: row.next_schedule_date,
+    nextTargetProgress:
+      row.next_target_progress === null ? null : Number(row.next_target_progress),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
 }
 
 const PROJECT_QUERY = `
-  SELECT p.id, p.name, p.description, p.created_at, p.updated_at,
-         COALESCE(ROUND(AVG(t.progress)), 0) AS progress,
-         COUNT(t.id) AS task_count,
-         COALESCE(SUM(CASE WHEN t.status = 'completed' THEN 1 ELSE 0 END), 0)
-           AS completed_count
+  SELECT p.id, p.name, p.description, p.current_progress, p.status, p.color,
+         p.archived_at, p.created_at, p.updated_at,
+         (
+           SELECT scheduled_date FROM project_schedules s
+           WHERE s.project_id = p.id AND s.status = 'planned'
+             AND s.scheduled_date >= date('now', 'localtime')
+           ORDER BY s.scheduled_date ASC LIMIT 1
+         ) AS next_schedule_date,
+         (
+           SELECT target_progress FROM project_schedules s
+           WHERE s.project_id = p.id AND s.status = 'planned'
+             AND s.scheduled_date >= date('now', 'localtime')
+           ORDER BY s.scheduled_date ASC LIMIT 1
+         ) AS next_target_progress
   FROM projects p
-  LEFT JOIN tasks t ON t.project_id = p.id
 `;
 
 export const projectRepository = {
@@ -42,8 +57,10 @@ export const projectRepository = {
       const db = await getDatabase();
       const rows = await db.select<ProjectRow[]>(
         `${PROJECT_QUERY}
-         GROUP BY p.id
-         ORDER BY p.updated_at DESC, p.name ASC`
+         WHERE p.archived_at IS NULL
+         ORDER BY
+           CASE p.status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END,
+           p.updated_at DESC, p.name ASC`
       );
       return rows.map(mapProject);
     } catch (error) {
@@ -55,9 +72,7 @@ export const projectRepository = {
     try {
       const db = await getDatabase();
       const rows = await db.select<ProjectRow[]>(
-        `${PROJECT_QUERY}
-         WHERE p.id = $1
-         GROUP BY p.id`,
+        `${PROJECT_QUERY} WHERE p.id = $1 AND p.archived_at IS NULL`,
         [id]
       );
       return rows[0] ? mapProject(rows[0]) : null;
@@ -66,15 +81,18 @@ export const projectRepository = {
     }
   },
 
-  async create(input: ProjectDraft): Promise<void> {
+  async create(input: ProjectDraft): Promise<string> {
     try {
       const db = await getDatabase();
+      const id = crypto.randomUUID();
       const timestamp = new Date().toISOString();
       await db.execute(
-        `INSERT INTO projects (id, name, description, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $4)`,
-        [crypto.randomUUID(), input.name, input.description, timestamp]
+        `INSERT INTO projects
+           (id, name, description, status, color, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $6)`,
+        [id, input.name, input.description, input.status, input.color, timestamp]
       );
+      return id;
     } catch (error) {
       throw new AppError("创建项目失败。", error);
     }
@@ -85,9 +103,10 @@ export const projectRepository = {
       const db = await getDatabase();
       const result = await db.execute(
         `UPDATE projects
-         SET name = $1, description = $2, updated_at = $3
-         WHERE id = $4`,
-        [input.name, input.description, new Date().toISOString(), id]
+         SET name = $1, description = $2, status = $3, color = $4,
+             updated_at = $5
+         WHERE id = $6 AND archived_at IS NULL`,
+        [input.name, input.description, input.status, input.color, new Date().toISOString(), id]
       );
       if (result.rowsAffected !== 1) throw new Error("project not found");
     } catch (error) {
@@ -95,13 +114,18 @@ export const projectRepository = {
     }
   },
 
-  async delete(id: string): Promise<void> {
+  async archive(id: string): Promise<void> {
     try {
       const db = await getDatabase();
-      await db.execute("DELETE FROM projects WHERE id = $1", [id]);
+      const timestamp = new Date().toISOString();
+      const result = await db.execute(
+        `UPDATE projects SET archived_at = $1, updated_at = $1
+         WHERE id = $2 AND archived_at IS NULL`,
+        [timestamp, id]
+      );
+      if (result.rowsAffected !== 1) throw new Error("project not found");
     } catch (error) {
-      throw new AppError("删除项目失败。", error);
+      throw new AppError("归档项目失败。", error);
     }
   }
 };
-

@@ -18,9 +18,13 @@ interface VersionRow {
   user_version: number;
 }
 
+interface TableRow {
+  name: string;
+}
+
 function backupFilename(): string {
   const value = new Date();
-  const parts = [
+  const date = [
     value.getFullYear(),
     String(value.getMonth() + 1).padStart(2, "0"),
     String(value.getDate()).padStart(2, "0")
@@ -30,7 +34,7 @@ function backupFilename(): string {
     String(value.getMinutes()).padStart(2, "0"),
     String(value.getSeconds()).padStart(2, "0")
   ].join("");
-  return `personal-schedule-os-${parts}-${time}.sqlite3`;
+  return `personal-schedule-os-${date}-${time}.sqlite3`;
 }
 
 export const backupService = {
@@ -70,12 +74,13 @@ export const backupService = {
     try {
       await invoke("stage_restore", { sourcePath });
       stagedDatabase = await Database.load(RESTORE_DATABASE_URL);
-      const integrity = await stagedDatabase.select<IntegrityRow[]>(
-        "PRAGMA integrity_check"
-      );
-      const versions = await stagedDatabase.select<VersionRow[]>(
-        "PRAGMA user_version"
-      );
+      const [integrity, versions, tables] = await Promise.all([
+        stagedDatabase.select<IntegrityRow[]>("PRAGMA integrity_check"),
+        stagedDatabase.select<VersionRow[]>("PRAGMA user_version"),
+        stagedDatabase.select<TableRow[]>(
+          "SELECT name FROM sqlite_master WHERE type = 'table'"
+        )
+      ]);
       if (integrity[0]?.integrity_check !== "ok") {
         throw new AppError("备份文件未通过 SQLite 完整性检查。");
       }
@@ -87,6 +92,10 @@ export const backupService = {
             : "该文件不是受支持的 Personal Schedule OS 备份。"
         );
       }
+      const names = new Set(tables.map((table) => table.name));
+      if (!names.has("projects") || (version >= 2 && !names.has("project_schedules"))) {
+        throw new AppError("备份缺少必要的数据表。");
+      }
       await stagedDatabase.close();
       stagedDatabase = null;
       await closeDatabase();
@@ -97,8 +106,7 @@ export const backupService = {
       await invoke("discard_staged_restore").catch(() => undefined);
       await getDatabase().catch(() => undefined);
       if (error instanceof AppError) throw error;
-      throw new AppError("恢复备份失败，当前数据未被替换。", error);
+      throw new AppError("恢复备份失败，当前数据库未被替换。", error);
     }
   }
 };
-

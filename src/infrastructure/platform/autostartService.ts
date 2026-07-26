@@ -1,11 +1,8 @@
-import {
-  disable,
-  enable,
-  isEnabled
-} from "@tauri-apps/plugin-autostart";
+import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
+import { settingsRepository } from "../database/settingsRepository";
 import { AppError } from "../../shared/errors";
 
-const INITIALIZED_KEY = "personal-schedule-os.autostart-initialized";
+const INITIALIZED_KEY = "autostart_initialized";
 
 export const autostartService = {
   async getEnabled(): Promise<boolean> {
@@ -20,18 +17,16 @@ export const autostartService = {
     try {
       if (value) await enable();
       else await disable();
-      localStorage.setItem(INITIALIZED_KEY, "true");
+      await settingsRepository.setBoolean(INITIALIZED_KEY, true);
     } catch (error) {
       throw new AppError(value ? "开启开机启动失败。" : "关闭开机启动失败。", error);
     }
   },
 
   async ensureDefault(): Promise<boolean> {
-    if (localStorage.getItem(INITIALIZED_KEY)) {
-      return this.getEnabled();
-    }
+    const initialized = await settingsRepository.getBoolean(INITIALIZED_KEY, false);
+    if (initialized) return this.getEnabled();
     await this.setEnabled(true);
     return true;
   }
 };
-

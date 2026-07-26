@@ -1,9 +1,6 @@
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
-import { ProjectDetailPage } from "../features/projects/ProjectDetailPage";
-import { ProjectsPage } from "../features/projects/ProjectsPage";
+import { SchedulePage } from "../features/schedule/SchedulePage";
 import { SettingsPage } from "../features/settings/SettingsPage";
-import { TodayPage } from "../features/tasks/TodayPage";
-import { WeekPage } from "../features/tasks/WeekPage";
 import { AppShell } from "./AppShell";
 import { ErrorBoundary } from "./ErrorBoundary";
 
@@ -13,10 +10,7 @@ export function App() {
       <HashRouter>
         <Routes>
           <Route element={<AppShell />}>
-            <Route index element={<TodayPage />} />
-            <Route path="week" element={<WeekPage />} />
-            <Route path="projects" element={<ProjectsPage />} />
-            <Route path="projects/:projectId" element={<ProjectDetailPage />} />
+            <Route index element={<SchedulePage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
@@ -25,4 +19,3 @@ export function App() {
     </ErrorBoundary>
   );
 }
-

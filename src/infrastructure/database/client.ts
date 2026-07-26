@@ -3,7 +3,7 @@ import { AppError } from "../../shared/errors";
 
 export const DATABASE_URL = "sqlite:personal-schedule-os.sqlite3";
 export const RESTORE_DATABASE_URL = "sqlite:restore-staging.sqlite3";
-export const SUPPORTED_SCHEMA_VERSION = 1;
+export const SUPPORTED_SCHEMA_VERSION = 2;
 
 let database: Database | null = null;
 
@@ -26,4 +26,3 @@ export async function closeDatabase(): Promise<void> {
     database = null;
   }
 }
-

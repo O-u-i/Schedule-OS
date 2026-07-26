@@ -1,22 +1,19 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { autostartService } from "../infrastructure/platform/autostartService";
+import { windowService } from "../infrastructure/platform/windowService";
 import { toErrorMessage } from "../shared/errors";
 
 const NAVIGATION = [
-  { to: "/", label: "今日", icon: "●", end: true },
-  { to: "/week", label: "本周", icon: "▦" },
-  { to: "/projects", label: "项目", icon: "◇" },
-  { to: "/settings", label: "设置", icon: "⚙" }
+  { to: "/", label: "安排", icon: "▦", end: true },
+  { to: "/settings", label: "设置", icon: "⚙", end: false }
 ];
 
 export function AppShell() {
   const [startupError, setStartupError] = useState("");
 
   useEffect(() => {
-    autostartService
-      .ensureDefault()
-      .catch((cause) => setStartupError(toErrorMessage(cause)));
+    autostartService.ensureDefault().catch((cause) => setStartupError(toErrorMessage(cause)));
   }, []);
 
   return (
@@ -26,10 +23,9 @@ export function AppShell() {
           <span className="brand__mark">S</span>
           <div>
             <strong>Schedule OS</strong>
-            <span>Personal workspace</span>
+            <span>Project rhythm</span>
           </div>
         </div>
-
         <nav className="nav" aria-label="主导航">
           {NAVIGATION.map((item) => (
             <NavLink
@@ -43,13 +39,17 @@ export function AppShell() {
             </NavLink>
           ))}
         </nav>
-
+        <button
+          className="sidebar__widget-button"
+          onClick={() => void windowService.showWidget()}
+        >
+          ◈ 打开桌面缩略窗
+        </button>
         <div className="sidebar__footer">
           <span>数据仅保存在本机</span>
           <strong>v1.0.0</strong>
         </div>
       </aside>
-
       <main className="main-content">
         {startupError && (
           <div className="startup-warning" role="alert">
@@ -61,4 +61,3 @@ export function AppShell() {
     </div>
   );
 }
-

@@ -12,9 +12,7 @@ export function todayKey(): string {
 }
 
 export function parseLocalDate(value: string): Date {
-  if (!DATE_PATTERN.test(value)) {
-    throw new Error("日期格式无效");
-  }
+  if (!DATE_PATTERN.test(value)) throw new Error("日期格式无效");
   const [year, month, day] = value.split("-").map(Number);
   const date = new Date(year, month - 1, day);
   if (
@@ -27,16 +25,16 @@ export function parseLocalDate(value: string): Date {
   return date;
 }
 
+export function addDays(date: Date, amount: number): Date {
+  const result = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  result.setDate(result.getDate() + amount);
+  return result;
+}
+
 export function startOfWeek(date: Date): Date {
   const result = new Date(date.getFullYear(), date.getMonth(), date.getDate());
   const weekday = result.getDay();
   result.setDate(result.getDate() - (weekday === 0 ? 6 : weekday - 1));
-  return result;
-}
-
-export function addDays(date: Date, amount: number): Date {
-  const result = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  result.setDate(result.getDate() + amount);
   return result;
 }
 
@@ -48,17 +46,54 @@ export function weekRange(anchor: Date): { start: string; end: string; days: str
   return { start: days[0], end: days[6], days };
 }
 
+export interface MonthGrid {
+  start: string;
+  end: string;
+  days: string[];
+  monthKey: string;
+  title: string;
+}
+
+export function monthGrid(anchor: Date): MonthGrid {
+  const monthStart = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+  const gridStart = startOfWeek(monthStart);
+  const days = Array.from({ length: 42 }, (_, index) =>
+    toLocalDateKey(addDays(gridStart, index))
+  );
+  return {
+    start: days[0],
+    end: days[41],
+    days,
+    monthKey: `${anchor.getFullYear()}-${String(anchor.getMonth() + 1).padStart(2, "0")}`,
+    title: new Intl.DateTimeFormat("zh-CN", {
+      year: "numeric",
+      month: "long"
+    }).format(anchor)
+  };
+}
+
+export function shiftMonth(anchor: Date, amount: number): Date {
+  return new Date(anchor.getFullYear(), anchor.getMonth() + amount, 1);
+}
+
 export function formatChineseDate(value: string, withYear = false): string {
-  const date = parseLocalDate(value);
   return new Intl.DateTimeFormat("zh-CN", {
     year: withYear ? "numeric" : undefined,
     month: "long",
     day: "numeric",
     weekday: "short"
-  }).format(date);
+  }).format(parseLocalDate(value));
+}
+
+export function formatDateTime(value: string): string {
+  return new Intl.DateTimeFormat("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  }).format(new Date(value));
 }
 
 export function formatWeekCaption(start: string, end: string): string {
-  return `${formatChineseDate(start, true)} — ${formatChineseDate(end, true)}`;
+  return `${formatChineseDate(start, true)} – ${formatChineseDate(end, true)}`;
 }
-

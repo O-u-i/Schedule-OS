@@ -1,10 +1,36 @@
 # 架构
 
-应用采用单窗口、单进程、单 SQLite 数据库。
+应用使用单 Tauri 进程、两个 Webview 窗口和一个 SQLite 数据库。
 
-`React UI → feature hooks/services → repositories → Tauri SQL → SQLite`
+```text
+Main / Widget React UI
+        ↓
+feature hooks + application services
+        ↓
+repository / event bus / platform services
+        ↓
+Tauri SQL + window/autostart/dialog/process APIs
+        ↓
+SQLite / Windows
+```
 
-开机启动、文件选择、备份恢复和重启通过独立 platform services 访问 Tauri 能力。组件只依赖 feature API；SQL 只存在于 `src/infrastructure/database`。Rust 端负责 plugin 注册、migration 和需要关闭数据库后执行的受控文件操作。
+## 前端
 
-不使用全局状态框架。页面数据由 feature hooks 管理，表单状态保持在组件内部。
+- `app`：窗口入口、主路由、应用壳和错误边界。
+- `features/projects`：长期项目领域规则、卡片、表单和历史。
+- `features/schedule`：安排领域规则、月历、拖放、日期详情和编辑器。
+- `features/settings`：动画、自启动、备份与窗口入口。
+- `features/widget`：桌面缩略窗。
+- `infrastructure/database`：唯一允许包含 SQL 的前端层。
+- `infrastructure/platform`：Tauri 平台能力适配器。
+- `infrastructure/events`：窗口间失效通知；事件只携带实体类型和 id，SQLite 仍是真实数据源。
 
+主窗口和缩略窗共享同一 Vite 入口，`WindowRoot` 根据 Tauri window label 渲染不同页面。写入后发送 `schedule-data-changed`，两个窗口重新读取 SQLite，不复制业务状态。
+
+## Rust / Tauri
+
+Rust 端注册 migration、托盘、单实例、自启动参数和备份恢复文件操作。主窗口关闭时隐藏到托盘；托盘“退出”才终止进程。`--autostart` 启动时隐藏主窗口并显示缩略窗。
+
+## 数据一致性
+
+`project_schedules.actual_progress` 及 `actual_submitted_at` 是进度事实。SQLite trigger 在同一事务中重算 `projects.current_progress` 并追加历史，避免前端双写。窗口位置由 `window_states` 持久化并在缩略窗启动时恢复。

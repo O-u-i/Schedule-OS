@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { startOfWeek, toLocalDateKey, weekRange } from "./dates";
+import { monthGrid, startOfWeek, toLocalDateKey, weekRange } from "./dates";
 
 describe("week date helpers", () => {
   it("uses Monday as the first day of the week", () => {
@@ -22,5 +22,12 @@ describe("week date helpers", () => {
       ]
     });
   });
-});
 
+  it("builds a stable six-week month grid across year boundaries", () => {
+    const range = monthGrid(new Date(2026, 11, 15));
+    expect(range.monthKey).toBe("2026-12");
+    expect(range.days).toHaveLength(42);
+    expect(range.start).toBe("2026-11-30");
+    expect(range.end).toBe("2027-01-10");
+  });
+});
