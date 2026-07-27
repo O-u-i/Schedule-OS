@@ -1,16 +1,16 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
 import type { Project } from "../../projects/domain";
 import { Modal } from "../../../shared/components/Modal";
 import { formatChineseDate, todayKey } from "../../../shared/dates";
 import { toErrorMessage } from "../../../shared/errors";
-import type { ProjectSchedule, ScheduleDraft } from "../domain";
-import { isScheduleSnapshotStale } from "../domain";
+import type { ProjectSchedule, ScheduleDraft, ScheduleNodeOption } from "../domain";
 import { scheduleService } from "../scheduleService";
 
 interface ScheduleEditorProps {
   project: Project;
   scheduledDate: string;
   schedule?: ProjectSchedule;
+  suggestedStartNodeIds?: string[];
   onClose: () => void;
   onSaved: () => Promise<void> | void;
 }
@@ -19,6 +19,7 @@ export function ScheduleEditor({
   project,
   scheduledDate,
   schedule,
+  suggestedStartNodeIds,
   onClose,
   onSaved
 }: ScheduleEditorProps) {
@@ -27,18 +28,34 @@ export function ScheduleEditor({
     scheduledDate,
     startProgress: schedule?.startProgress ?? project.currentProgress,
     targetProgress: schedule?.targetProgress ?? project.currentProgress,
-    note: schedule?.note ?? ""
+    note: schedule?.note ?? "",
+    startNodeIds: schedule?.startNodeIds ?? suggestedStartNodeIds ?? [],
+    targetNodeIds: schedule?.targetNodeIds ?? []
   });
-  const [actual, setActual] = useState(
-    String(schedule?.actualProgress ?? schedule?.targetProgress ?? project.currentProgress)
+  const [nodes, setNodes] = useState<ScheduleNodeOption[]>([]);
+  const [actualNodeIds, setActualNodeIds] = useState<string[]>(
+    schedule?.actualNodeIds.length ? schedule.actualNodeIds : schedule?.targetNodeIds ?? []
   );
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const stale = useMemo(
-    () => Boolean(schedule && isScheduleSnapshotStale(schedule, project.currentProgress)),
-    [project.currentProgress, schedule]
-  );
   const canSubmit = scheduledDate <= todayKey() && schedule?.status !== "cancelled";
+  const startNodeIds = schedule?.startNodeIds ?? draft.startNodeIds ?? [];
+  const targetNodeIds = draft.targetNodeIds ?? [];
+  const startCount = new Set(startNodeIds).size;
+  const targetPosition = new Set([...startNodeIds, ...targetNodeIds]).size;
+  const actualPosition = new Set([...startNodeIds, ...actualNodeIds]).size;
+
+  useEffect(() => {
+    void scheduleService.listProjectNodes(project.id)
+      .then(setNodes)
+      .catch((cause) => setError(toErrorMessage(cause)));
+  }, [project.id]);
+
+  const toggleNode = (
+    ids: string[],
+    id: string,
+    setter: (next: string[]) => void
+  ) => setter(ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id]);
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -49,7 +66,8 @@ export function ScheduleEditor({
         await scheduleService.update(schedule.id, {
           startProgress: draft.startProgress,
           targetProgress: draft.targetProgress,
-          note: draft.note
+          note: draft.note,
+          targetNodeIds
         });
       } else {
         await scheduleService.create(draft);
@@ -68,7 +86,7 @@ export function ScheduleEditor({
     setBusy("actual");
     setError("");
     try {
-      await scheduleService.submitActual(schedule.id, scheduledDate, Number(actual));
+      await scheduleService.submitActual(schedule.id, scheduledDate, actualNodeIds);
       await onSaved();
       onClose();
     } catch (cause) {
@@ -101,7 +119,8 @@ export function ScheduleEditor({
       await scheduleService.reactivate(schedule.id, {
         startProgress: draft.startProgress,
         targetProgress: draft.targetProgress,
-        note: draft.note
+        note: draft.note,
+        targetNodeIds
       });
       await onSaved();
       onClose();
@@ -115,7 +134,10 @@ export function ScheduleEditor({
   return (
     <Modal title={schedule ? "安排详情" : "设置阶段目标"} onClose={onClose}>
       <form className="form" onSubmit={save}>
-        <div className={`schedule-editor__project project-card--${project.color}`}>
+        <div
+          className={`schedule-editor__project project-card--${project.color}`}
+          style={{ "--project-color": project.customColor } as CSSProperties}
+        >
           <span className={`project-dot project-dot--${project.color}`} />
           <div>
             <strong>{project.name}</strong>
@@ -123,40 +145,38 @@ export function ScheduleEditor({
           </div>
           <b>当前 {project.currentProgress}%</b>
         </div>
-        {stale && (
-          <div className="inline-warning">
-            当前项目进度已变为 {project.currentProgress}%，此安排仍保留原起始快照。
-            你可以手动校正。
+        {!schedule && (
+          <div className="schedule-inheritance-note">
+            起始位置自动继承上一安排日实际完成的节点集合；并行和跳序节点会按具体节点记录，不按虚假的线性序号计算。
           </div>
         )}
-        <div className="form__grid">
-          <label className="field">
-            <span>起始进度 *</span>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              value={draft.startProgress}
-              disabled={schedule?.status === "submitted"}
-              onChange={(event) =>
-                setDraft({ ...draft, startProgress: Number(event.target.value) })
-              }
-            />
-          </label>
-          <label className="field">
-            <span>目标进度 *</span>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              value={draft.targetProgress}
-              disabled={schedule?.status === "submitted"}
-              onChange={(event) =>
-                setDraft({ ...draft, targetProgress: Number(event.target.value) })
-              }
-            />
-          </label>
+        <div className="node-milestone-summary">
+          <div><span>起始位置</span><strong>{startCount} / {nodes.length} 节点</strong></div>
+          <div><span>目标位置</span><strong>{targetPosition} / {nodes.length} 节点</strong></div>
+          {schedule && <div><span>实际位置</span><strong>{actualPosition} / {nodes.length} 节点</strong></div>}
         </div>
+        <fieldset className="node-checklist" disabled={schedule?.status === "submitted"}>
+          <legend>今日目标节点（可多选，支持并行分支）</legend>
+          {nodes.length === 0 && <p>工作树还没有可安排节点，请先在工作树创建节点。</p>}
+          {nodes.map((node) => (
+            <label key={node.id}>
+              <input
+                type="checkbox"
+                checked={targetNodeIds.includes(node.id)}
+                disabled={startNodeIds.includes(node.id)}
+                onChange={() => toggleNode(targetNodeIds, node.id, (next) =>
+                  setDraft({ ...draft, targetNodeIds: next })
+                )}
+              />
+              <span>{node.title}</span>
+              <small>
+                {startNodeIds.includes(node.id)
+                  ? "起始时已完成"
+                  : node.isOptional ? "可选" : "待推进"}
+              </small>
+            </label>
+          ))}
+        </fieldset>
         <label className="field field--full">
           <span>备注</span>
           <textarea
@@ -169,30 +189,32 @@ export function ScheduleEditor({
         </label>
 
         {schedule && (
-          <section className="actual-submit">
-            <div>
-              <strong>提交实际进度</strong>
-              <span>{canSubmit ? "可低于或高于目标，提交后同步项目卡片。" : "到安排日期当天才能提交。"}</span>
-            </div>
-            <div className="actual-submit__controls">
-              <input
-                aria-label="实际进度"
-                type="number"
-                min={0}
-                max={100}
-                value={actual}
-                disabled={!canSubmit}
-                onChange={(event) => setActual(event.target.value)}
-              />
+          <section className="actual-node-submit">
+            <div className="actual-node-submit__heading">
+              <div><strong>今日实际完成节点</strong><span>{canSubmit ? "可少于目标，也可勾选额外完成的并行节点。" : "到安排日期当天才能提交。"}</span></div>
               <button
                 type="button"
                 className="button button--primary"
                 disabled={!canSubmit || Boolean(busy)}
                 onClick={() => void submitActual()}
               >
-                {busy === "actual" ? "提交中…" : schedule.status === "submitted" ? "更新实际进度" : "提交"}
+                {busy === "actual" ? "提交中…" : schedule.status === "submitted" ? "更新实际节点" : "提交实际节点"}
               </button>
             </div>
+            <fieldset className="node-checklist" disabled={!canSubmit}>
+              {nodes.map((node) => (
+                <label key={node.id}>
+                  <input
+                    type="checkbox"
+                    checked={actualNodeIds.includes(node.id)}
+                    disabled={startNodeIds.includes(node.id)}
+                    onChange={() => toggleNode(actualNodeIds, node.id, setActualNodeIds)}
+                  />
+                  <span>{node.title}</span>
+                  <small>{targetNodeIds.includes(node.id) ? "今日目标" : "额外完成"}</small>
+                </label>
+              ))}
+            </fieldset>
           </section>
         )}
 

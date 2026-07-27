@@ -1,6 +1,7 @@
 import type { MonthGrid } from "../../../shared/dates";
 import { parseLocalDate, todayKey } from "../../../shared/dates";
 import type { ProjectSchedule } from "../domain";
+import type { CSSProperties } from "react";
 
 const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
 
@@ -72,14 +73,15 @@ export function MonthCalendar({
                   <button
                     key={schedule.id}
                     className={`schedule-chip schedule-chip--${schedule.projectColor}`}
-                    title={`${schedule.projectName}：${schedule.startProgress}% → ${schedule.targetProgress}%`}
+                    style={{ "--chip": schedule.projectColor } as CSSProperties}
+                    title={`${schedule.projectName}：今日目标 ${schedule.targetNodeIds.length} 个节点`}
                     onClick={(event) => {
                       event.stopPropagation();
                       onOpenSchedule(schedule);
                     }}
                   >
-                    <span>{schedule.projectName}</span>
-                    <strong>{schedule.actualProgress ?? schedule.targetProgress}%</strong>
+                    <span>{schedule.isRecurring ? "↻ " : ""}{schedule.projectName}</span>
+                    <strong>{schedule.status === "submitted" ? `${schedule.actualNodeIds.length}✓` : `${schedule.targetNodeIds.length} 节点`}</strong>
                   </button>
                 ))}
                 {items.length > 3 && <span className="calendar-day__more">+{items.length - 3}</span>}

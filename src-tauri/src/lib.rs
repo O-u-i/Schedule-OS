@@ -13,7 +13,15 @@ const DATABASE_FILE: &str = "personal-schedule-os.sqlite3";
 const DATABASE_URL: &str = "sqlite:personal-schedule-os.sqlite3";
 const STAGED_RESTORE_FILE: &str = "restore-staging.sqlite3";
 const PRE_RESTORE_FILE: &str = "personal-schedule-os.pre-restore.sqlite3";
-const PRE_V2_MIGRATION_FILE: &str = "personal-schedule-os.pre-v2.sqlite3";
+const PRE_V3_MIGRATION_FILE: &str = "personal-schedule-os.pre-v3.sqlite3";
+
+fn normalized_migration_sql(sql: &'static str) -> &'static str {
+    if sql.contains("\r\n") {
+        Box::leak(sql.replace("\r\n", "\n").into_boxed_str())
+    } else {
+        sql
+    }
+}
 
 fn app_data_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     let directory = app
@@ -37,9 +45,9 @@ fn ensure_sqlite_extension(path: &Path) -> Result<(), String> {
     }
 }
 
-fn backup_before_v2_migration(app: &AppHandle) -> Result<(), String> {
+fn backup_before_v3_migration(app: &AppHandle) -> Result<(), String> {
     let database = app_data_file(app, DATABASE_FILE)?;
-    let backup = app_data_file(app, PRE_V2_MIGRATION_FILE)?;
+    let backup = app_data_file(app, PRE_V3_MIGRATION_FILE)?;
     if database.is_file() && !backup.exists() {
         fs::copy(database, backup)
             .map_err(|error| format!("创建 v2 迁移前安全副本失败：{error}"))?;
@@ -161,13 +169,51 @@ pub fn run() {
         Migration {
             version: 1,
             description: "create_initial_schema",
-            sql: include_str!("../migrations/0001_initial.sql"),
+            sql: normalized_migration_sql(include_str!("../migrations/0001_initial.sql")),
             kind: MigrationKind::Up,
         },
         Migration {
             version: 2,
             description: "replace_tasks_with_project_schedules",
-            sql: include_str!("../migrations/0002_project_schedules.sql"),
+            sql: normalized_migration_sql(include_str!("../migrations/0002_project_schedules.sql")),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 3,
+            description: "add_project_work_trees",
+            sql: normalized_migration_sql(include_str!("../migrations/0003_work_trees.sql")),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 4,
+            description: "atomically_initialize_project_work_tree",
+            sql: normalized_migration_sql(include_str!(
+                "../migrations/0004_atomic_project_work_tree.sql"
+            )),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 5,
+            description: "atomically_apply_graph_mutations",
+            sql: normalized_migration_sql(include_str!(
+                "../migrations/0005_atomic_graph_mutations.sql"
+            )),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 6,
+            description: "add_node_sizes_schedule_insights_and_recurring_projects",
+            sql: normalized_migration_sql(include_str!(
+                "../migrations/0006_schedule_insights_and_recurring_projects.sql"
+            )),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 7,
+            description: "add_node_milestones_and_recurrence_end",
+            sql: normalized_migration_sql(include_str!(
+                "../migrations/0007_node_milestones_and_recurrence_end.sql"
+            )),
             kind: MigrationKind::Up,
         },
     ];
@@ -176,7 +222,7 @@ pub fn run() {
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("pre-migration-backup")
                 .setup(|app, _api| {
-                    backup_before_v2_migration(app)
+                    backup_before_v3_migration(app)
                         .map_err(|error| std::io::Error::other(error).into())
                 })
                 .build(),
@@ -228,7 +274,8 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::ensure_sqlite_extension;
+    use super::{ensure_sqlite_extension, normalized_migration_sql};
+    use rusqlite::{params, Connection};
     use std::path::Path;
 
     #[test]
@@ -241,5 +288,379 @@ mod tests {
     fn rejects_other_backup_extensions() {
         assert!(ensure_sqlite_extension(Path::new("backup.db")).is_err());
         assert!(ensure_sqlite_extension(Path::new("backup")).is_err());
+    }
+
+    #[test]
+    fn normalizes_windows_line_endings_for_stable_migration_checksums() {
+        assert_eq!(normalized_migration_sql("one\r\ntwo\r\n"), "one\ntwo\n");
+        assert_eq!(normalized_migration_sql("one\ntwo\n"), "one\ntwo\n");
+    }
+
+    #[test]
+    fn migrates_v1_projects_to_one_work_tree_idempotently() {
+        let connection = Connection::open_in_memory().expect("open sqlite");
+        connection
+            .execute_batch(include_str!("../migrations/0001_initial.sql"))
+            .expect("apply v1");
+        connection
+            .execute(
+                "INSERT INTO projects (id,name,description,created_at,updated_at)
+                 VALUES ('project-a','学习 Transformer','','2026-01-01','2026-01-01')",
+                [],
+            )
+            .expect("insert legacy project");
+        connection
+            .execute_batch(include_str!("../migrations/0002_project_schedules.sql"))
+            .expect("apply v2");
+        connection
+            .execute("UPDATE projects SET current_progress = 42 WHERE id = 'project-a'", [])
+            .expect("set legacy progress");
+        connection
+            .execute_batch(include_str!("../migrations/0003_work_trees.sql"))
+            .expect("apply v3");
+        connection
+            .execute_batch(include_str!(
+                "../migrations/0004_atomic_project_work_tree.sql"
+            ))
+            .expect("apply v4");
+        connection
+            .execute_batch(include_str!(
+                "../migrations/0005_atomic_graph_mutations.sql"
+            ))
+            .expect("apply v5");
+        connection
+            .execute_batch(include_str!(
+                "../migrations/0006_schedule_insights_and_recurring_projects.sql"
+            ))
+            .expect("apply v6");
+        connection
+            .execute_batch(include_str!(
+                "../migrations/0007_node_milestones_and_recurrence_end.sql"
+            ))
+            .expect("apply v7");
+
+        let count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM work_trees WHERE project_id = 'project-a'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count trees");
+        let legacy: i64 = connection
+            .query_row(
+                "SELECT legacy_progress FROM projects WHERE id = 'project-a'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("legacy progress");
+        let version: i64 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("schema version");
+        assert_eq!(count, 1);
+        assert_eq!(legacy, 42);
+        assert_eq!(version, 7);
+
+        connection
+            .execute(
+                "INSERT OR IGNORE INTO work_trees
+                 (id,project_id,view_key,created_at,updated_at)
+                 SELECT 'tree-' || id,id,'default',updated_at,updated_at FROM projects",
+                [],
+            )
+            .expect("repeat initialization");
+        let repeated_count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM work_trees", [], |row| row.get(0))
+            .expect("count repeated trees");
+        assert_eq!(repeated_count, 1);
+    }
+
+    #[test]
+    fn work_node_progress_trigger_supports_average_and_weighted_modes() {
+        let connection = Connection::open_in_memory().expect("open sqlite");
+        connection
+            .execute_batch(include_str!("../migrations/0001_initial.sql"))
+            .expect("apply v1");
+        connection
+            .execute_batch(include_str!("../migrations/0002_project_schedules.sql"))
+            .expect("apply v2");
+        connection
+            .execute_batch(include_str!("../migrations/0003_work_trees.sql"))
+            .expect("apply v3");
+        connection
+            .execute_batch(include_str!(
+                "../migrations/0004_atomic_project_work_tree.sql"
+            ))
+            .expect("apply v4");
+        connection
+            .execute_batch(include_str!(
+                "../migrations/0005_atomic_graph_mutations.sql"
+            ))
+            .expect("apply v5");
+        connection
+            .execute(
+                "INSERT INTO projects
+                  (id,name,description,created_at,updated_at)
+                 VALUES ('p','P','','2026-01-01','2026-01-01')",
+                [],
+            )
+            .expect("insert project");
+        let tree_id: String = connection
+            .query_row(
+                "SELECT id FROM work_trees WHERE project_id='p' AND view_key='default'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("auto-created tree");
+        connection.execute_batch(
+            &format!("INSERT INTO work_nodes
+              (id,tree_id,title,status,weight,position_x,position_y,created_at,updated_at)
+             VALUES ('a','{tree_id}','A','completed',3,0,0,'2026-01-01','2026-01-01');
+             INSERT INTO work_nodes
+              (id,tree_id,title,status,weight,position_x,position_y,created_at,updated_at)
+             VALUES ('b','{tree_id}','B','not_started',1,1,1,'2026-01-01','2026-01-01');")
+        ).expect("insert nodes");
+        let average: i64 = connection
+            .query_row("SELECT current_progress FROM projects WHERE id='p'", [], |row| row.get(0))
+            .expect("average");
+        assert_eq!(average, 50);
+        connection.execute("UPDATE projects SET progress_mode='weighted' WHERE id='p'", []).unwrap();
+        connection.execute("UPDATE work_nodes SET weight=weight WHERE id='a'", []).unwrap();
+        let weighted: i64 = connection
+            .query_row("SELECT current_progress FROM projects WHERE id='p'", [], |row| row.get(0))
+            .expect("weighted");
+        assert_eq!(weighted, 75);
+    }
+
+    #[test]
+    fn graph_mutation_triggers_are_atomic_and_detach_schedules() {
+        let connection = Connection::open_in_memory().expect("open sqlite");
+        for migration in [
+            include_str!("../migrations/0001_initial.sql"),
+            include_str!("../migrations/0002_project_schedules.sql"),
+            include_str!("../migrations/0003_work_trees.sql"),
+            include_str!("../migrations/0004_atomic_project_work_tree.sql"),
+            include_str!("../migrations/0005_atomic_graph_mutations.sql"),
+            include_str!("../migrations/0006_schedule_insights_and_recurring_projects.sql"),
+            include_str!("../migrations/0007_node_milestones_and_recurrence_end.sql"),
+        ] {
+            connection.execute_batch(migration).expect("apply migration");
+        }
+        connection
+            .execute(
+                "INSERT INTO projects
+                  (id,name,description,created_at,updated_at)
+                 VALUES ('p','P','','2026-01-01','2026-01-01')",
+                [],
+            )
+            .expect("insert project");
+        let tree_id: String = connection
+            .query_row(
+                "SELECT id FROM work_trees WHERE project_id='p'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("tree");
+        connection
+            .execute(
+                "INSERT INTO work_nodes
+                  (id,tree_id,title,position_x,position_y,created_at,updated_at)
+                 VALUES ('n',?1,'Node',0,0,'2026-01-01','2026-01-01')",
+                [&tree_id],
+            )
+            .expect("node");
+        connection
+            .execute(
+                "INSERT INTO project_schedules
+                  (id,project_id,work_node_id,scheduled_date,start_progress,target_progress,
+                   note,status,created_at,updated_at)
+                 VALUES ('s','p','n','2026-01-02',0,10,'','planned','2026-01-01','2026-01-01')",
+                [],
+            )
+            .expect("schedule");
+        connection
+            .execute("DELETE FROM work_nodes WHERE id='n'", [])
+            .expect("delete node");
+        let detached: Option<String> = connection
+            .query_row(
+                "SELECT work_node_id FROM project_schedules WHERE id='s'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("detached schedule");
+        assert_eq!(detached, None);
+
+        let nodes = format!(
+            r#"[{{"id":"n","treeId":"{tree_id}","title":"Restored","description":"","status":"not_started","weight":1,"includeInProgress":true,"isOptional":false,"nodeType":"task","positionX":10,"positionY":20,"deadline":null,"metadata":{{}},"scheduleEntryId":"s","createdAt":"2026-01-01","updatedAt":"2026-01-01"}}]"#
+        );
+        connection
+            .execute(
+                "INSERT INTO work_tree_restore_requests
+                  (id,tree_id,nodes_json,edges_json,created_at)
+                 VALUES ('restore',?1,?2,'[]','2026-01-02')",
+                params![tree_id, nodes],
+            )
+            .expect("restore graph");
+        let restored: (String, Option<String>) = connection
+            .query_row(
+                "SELECT n.title, s.work_node_id
+                 FROM work_nodes n JOIN project_schedules s ON s.id='s'
+                 WHERE n.id='n'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("restored node");
+        assert_eq!(restored, ("Restored".into(), Some("n".into())));
+
+        connection
+            .execute(
+                "INSERT INTO work_node_position_requests
+                  (id,tree_id,positions_json,created_at)
+                 VALUES ('move',?1,'[{\"id\":\"n\",\"x\":30,\"y\":40}]','2026-01-03')",
+                [&tree_id],
+            )
+            .expect("move nodes");
+        let position: (f64, f64) = connection
+            .query_row(
+                "SELECT position_x, position_y FROM work_nodes WHERE id='n'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("position");
+        assert_eq!(position, (30.0, 40.0));
+    }
+
+    #[test]
+    fn recurring_generation_and_progress_carry_forward_are_atomic() {
+        let connection = Connection::open_in_memory().expect("open sqlite");
+        for migration in [
+            include_str!("../migrations/0001_initial.sql"),
+            include_str!("../migrations/0002_project_schedules.sql"),
+            include_str!("../migrations/0003_work_trees.sql"),
+            include_str!("../migrations/0004_atomic_project_work_tree.sql"),
+            include_str!("../migrations/0005_atomic_graph_mutations.sql"),
+            include_str!("../migrations/0006_schedule_insights_and_recurring_projects.sql"),
+            include_str!("../migrations/0007_node_milestones_and_recurrence_end.sql"),
+        ] {
+            connection.execute_batch(migration).expect("apply migration");
+        }
+        connection
+            .execute(
+                "INSERT INTO projects
+                  (id,name,description,current_progress,status,color,custom_color,
+                   project_type,recurrence_kind,recurrence_value,recurrence_start_date,
+                   created_at,updated_at)
+                 VALUES ('course','Course','',20,'active','ocean','#3778d4',
+                         'recurring','weekly',1,'2026-07-01','2026-07-01','2026-07-01')",
+                [],
+            )
+            .expect("insert recurring project");
+        connection
+            .execute(
+                "INSERT INTO recurring_schedule_generation_requests
+                  (id,occurrences_json,created_at)
+                 VALUES ('generate',
+                   '[{\"projectId\":\"course\",\"date\":\"2026-07-06\"},
+                     {\"projectId\":\"course\",\"date\":\"2026-07-13\"}]',
+                   '2026-07-01')",
+                [],
+            )
+            .expect("generate occurrences");
+        let generated: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM project_schedules
+                 WHERE project_id='course' AND is_recurring=1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count generated");
+        assert_eq!(generated, 2);
+
+        connection
+            .execute(
+                "UPDATE project_schedules
+                 SET actual_progress=10, actual_submitted_at='2026-07-06T10:00:00Z',
+                     status='submitted', updated_at='2026-07-06T10:00:00Z'
+                 WHERE project_id='course' AND scheduled_date='2026-07-06'",
+                [],
+            )
+            .expect("submit lower actual");
+        let carried: (i64, i64) = connection
+            .query_row(
+                "SELECT start_progress,target_progress FROM project_schedules
+                 WHERE project_id='course' AND scheduled_date='2026-07-13'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("next schedule");
+        assert_eq!(carried, (10, 20));
+    }
+
+    #[test]
+    fn node_milestone_submission_updates_schedule_and_work_tree_together() {
+        let connection = Connection::open_in_memory().expect("open sqlite");
+        for migration in [
+            include_str!("../migrations/0001_initial.sql"),
+            include_str!("../migrations/0002_project_schedules.sql"),
+            include_str!("../migrations/0003_work_trees.sql"),
+            include_str!("../migrations/0004_atomic_project_work_tree.sql"),
+            include_str!("../migrations/0005_atomic_graph_mutations.sql"),
+            include_str!("../migrations/0006_schedule_insights_and_recurring_projects.sql"),
+            include_str!("../migrations/0007_node_milestones_and_recurrence_end.sql"),
+        ] {
+            connection.execute_batch(migration).expect("apply migration");
+        }
+        connection
+            .execute(
+                "INSERT INTO projects
+                  (id,name,description,created_at,updated_at)
+                 VALUES ('p','P','','2000-01-01','2000-01-01')",
+                [],
+            )
+            .expect("project");
+        let tree_id: String = connection
+            .query_row(
+                "SELECT id FROM work_trees WHERE project_id='p'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("tree");
+        for (id, title) in [("a", "A"), ("b", "B")] {
+            connection
+                .execute(
+                    "INSERT INTO work_nodes
+                      (id,tree_id,title,position_x,position_y,created_at,updated_at)
+                     VALUES (?1,?2,?3,0,0,'2000-01-01','2000-01-01')",
+                    params![id, tree_id, title],
+                )
+                .expect("node");
+        }
+        connection
+            .execute(
+                "INSERT INTO project_schedules
+                  (id,project_id,scheduled_date,start_progress,target_progress,
+                   start_node_ids,target_node_ids,note,status,created_at,updated_at)
+                 VALUES ('s','p','2000-01-02',50,100,'[\"a\"]','[\"b\"]','',
+                         'planned','2000-01-01','2000-01-01')",
+                [],
+            )
+            .expect("schedule");
+        connection
+            .execute(
+                "INSERT INTO schedule_node_submission_requests
+                  (id,schedule_id,actual_node_ids,actual_progress,submitted_at)
+                 VALUES ('request','s','[\"b\"]',100,'2000-01-02T12:00:00Z')",
+                [],
+            )
+            .expect("submit nodes");
+        let submitted: (String, String, i64) = connection
+            .query_row(
+                "SELECT s.status,s.actual_node_ids,
+                        (SELECT COUNT(*) FROM work_nodes WHERE id='b' AND status='completed')
+                 FROM project_schedules s WHERE s.id='s'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("submission state");
+        assert_eq!(submitted, ("submitted".into(), "[\"b\"]".into(), 1));
     }
 }

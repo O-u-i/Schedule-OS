@@ -1,5 +1,7 @@
 # 架构
 
+v2 工作树的完整模块、数据流与迁移设计见 [worktree-architecture.md](worktree-architecture.md)。
+
 应用使用单 Tauri 进程、两个 Webview 窗口和一个 SQLite 数据库。
 
 ```text

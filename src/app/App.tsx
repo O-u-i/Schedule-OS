@@ -1,8 +1,15 @@
+import { lazy, Suspense } from "react";
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import { SchedulePage } from "../features/schedule/SchedulePage";
 import { SettingsPage } from "../features/settings/SettingsPage";
 import { AppShell } from "./AppShell";
 import { ErrorBoundary } from "./ErrorBoundary";
+
+const WorkTreePage = lazy(() =>
+  import("../features/worktree/WorkTreePage").then((module) => ({
+    default: module.WorkTreePage
+  }))
+);
 
 export function App() {
   return (
@@ -11,6 +18,8 @@ export function App() {
         <Routes>
           <Route element={<AppShell />}>
             <Route index element={<SchedulePage />} />
+            <Route path="work-trees" element={<Suspense fallback={<div className="state-card">正在加载工作树编辑器…</div>}><WorkTreePage /></Suspense>} />
+            <Route path="work-trees/:projectId" element={<Suspense fallback={<div className="state-card">正在加载工作树编辑器…</div>}><WorkTreePage /></Suspense>} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

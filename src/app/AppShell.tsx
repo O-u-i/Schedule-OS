@@ -6,6 +6,7 @@ import { toErrorMessage } from "../shared/errors";
 
 const NAVIGATION = [
   { to: "/", label: "安排", icon: "▦", end: true },
+  { to: "/work-trees", label: "工作树", icon: "⌘", end: false },
   { to: "/settings", label: "设置", icon: "⚙", end: false }
 ];
 
@@ -47,7 +48,7 @@ export function AppShell() {
         </button>
         <div className="sidebar__footer">
           <span>数据仅保存在本机</span>
-          <strong>v1.0.0</strong>
+          <strong>v2.0.0-alpha.1</strong>
         </div>
       </aside>
       <main className="main-content">

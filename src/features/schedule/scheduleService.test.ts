@@ -5,6 +5,9 @@ const repository = vi.hoisted(() => ({
   listToday: vi.fn(),
   get: vi.fn(),
   findByProjectDate: vi.fn(),
+  findPreviousActual: vi.fn(),
+  findStartNodeIds: vi.fn(),
+  listProjectNodes: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
   submitActual: vi.fn(),
@@ -28,6 +31,8 @@ describe("schedule service", () => {
     vi.clearAllMocks();
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 6, 27, 12));
+    repository.findStartNodeIds.mockResolvedValue([]);
+    repository.listProjectNodes.mockResolvedValue([]);
   });
 
   afterEach(() => vi.useRealTimers());
@@ -48,6 +53,9 @@ describe("schedule service", () => {
 
   it("creates a normalized planned schedule and publishes invalidation", async () => {
     repository.findByProjectDate.mockResolvedValue(null);
+    repository.listProjectNodes.mockResolvedValue([
+      { id: "a", title: "A", status: "not_started", isOptional: false }
+    ]);
     repository.create.mockResolvedValue("created");
     await expect(
       scheduleService.create({
@@ -55,7 +63,8 @@ describe("schedule service", () => {
         scheduledDate: "2026-07-28",
         startProgress: 20,
         targetProgress: 40,
-        note: "  milestone  "
+        note: "  milestone  ",
+        targetNodeIds: ["a"]
       })
     ).resolves.toBe("created");
     expect(repository.create).toHaveBeenCalledWith(
@@ -64,17 +73,52 @@ describe("schedule service", () => {
     expect(publishDataChanged).toHaveBeenCalledWith("schedule", "created");
   });
 
+  it("stores concrete target nodes and derives the progress projection", async () => {
+    repository.findStartNodeIds.mockResolvedValue(["a"]);
+    repository.listProjectNodes.mockResolvedValue([
+      { id: "a", title: "A", status: "completed", isOptional: false },
+      { id: "b", title: "B", status: "not_started", isOptional: false }
+    ]);
+    repository.findByProjectDate.mockResolvedValue(null);
+    repository.create.mockResolvedValue("created");
+    await scheduleService.create({
+      projectId: "project",
+      scheduledDate: "2026-07-28",
+      startProgress: 0,
+      targetProgress: 0,
+      note: "",
+      targetNodeIds: ["b"]
+    });
+    expect(repository.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        startNodeIds: ["a"],
+        targetNodeIds: ["b"],
+        startProgress: 50,
+        targetProgress: 100
+      })
+    );
+  });
+
   it("rejects actual progress for a future schedule", async () => {
     await expect(
-      scheduleService.submitActual("schedule", "2026-07-28", 50)
+      scheduleService.submitActual("schedule", "2026-07-28", [])
     ).rejects.toThrow("未来日期");
     expect(repository.submitActual).not.toHaveBeenCalled();
   });
 
-  it("accepts a regressed actual progress on the scheduled day", async () => {
+  it("submits concrete actual nodes on the scheduled day", async () => {
+    repository.get.mockResolvedValue({
+      id: "schedule",
+      projectId: "project",
+      startNodeIds: ["a"]
+    });
+    repository.listProjectNodes.mockResolvedValue([
+      { id: "a", title: "A", status: "completed", isOptional: false },
+      { id: "b", title: "B", status: "not_started", isOptional: false }
+    ]);
     repository.submitActual.mockResolvedValue(undefined);
-    await scheduleService.submitActual("schedule", "2026-07-27", 10);
-    expect(repository.submitActual).toHaveBeenCalledWith("schedule", 10);
+    await scheduleService.submitActual("schedule", "2026-07-27", ["b"]);
+    expect(repository.submitActual).toHaveBeenCalledWith("schedule", 100, ["b"]);
     expect(publishDataChanged).toHaveBeenCalledWith("progress", "schedule");
   });
 });

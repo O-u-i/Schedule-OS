@@ -5,47 +5,118 @@ import { AppError } from "../../shared/errors";
 import {
   canSubmitActual,
   normalizeScheduleDraft,
-  validateActualProgress,
   type ScheduleDraft,
+  type ScheduleNodeOption,
   type ScheduleUpdateDraft
 } from "./domain";
+
+function uniqueValidNodeIds(ids: string[], nodes: ScheduleNodeOption[]): string[] {
+  const valid = new Set(nodes.map((node) => node.id));
+  const result = [...new Set(ids)];
+  if (result.some((id) => !valid.has(id))) {
+    throw new AppError("所选节点不属于这个项目的当前工作树。");
+  }
+  return result;
+}
+
+function nodeProjection(ids: string[], total: number): number {
+  return total === 0 ? 0 : Math.round((new Set(ids).size / total) * 100);
+}
 
 export const scheduleService = {
   listRange: projectScheduleRepository.listRange,
   listToday: projectScheduleRepository.listToday,
   get: projectScheduleRepository.get,
+  listProjectNodes: projectScheduleRepository.listProjectNodes,
 
   async prepareDrop(projectId: string, scheduledDate: string) {
-    return projectScheduleRepository.findByProjectDate(projectId, scheduledDate);
+    const [schedule, startNodeIds] = await Promise.all([
+      projectScheduleRepository.findByProjectDate(projectId, scheduledDate),
+      projectScheduleRepository.findStartNodeIds(projectId, scheduledDate)
+    ]);
+    return { schedule, startNodeIds };
   },
 
   async create(draft: ScheduleDraft): Promise<string> {
-    const input = normalizeScheduleDraft(draft);
     const existing = await projectScheduleRepository.findByProjectDate(
-      input.projectId,
-      input.scheduledDate
+      draft.projectId,
+      draft.scheduledDate
     );
-    if (existing) return existing.id;
+    if (existing) {
+      if (draft.workNodeId && existing.workNodeId !== draft.workNodeId) {
+        await projectScheduleRepository.attachWorkNode(existing.id, draft.workNodeId);
+        await publishDataChanged("schedule", existing.id);
+      }
+      return existing.id;
+    }
+    const [nodes, inheritedNodeIds] = await Promise.all([
+      projectScheduleRepository.listProjectNodes(draft.projectId),
+      draft.startNodeIds
+        ? Promise.resolve(draft.startNodeIds)
+        : projectScheduleRepository.findStartNodeIds(draft.projectId, draft.scheduledDate)
+    ]);
+    const startNodeIds = uniqueValidNodeIds(inheritedNodeIds, nodes);
+    const targetNodeIds = uniqueValidNodeIds(
+      draft.targetNodeIds ?? (draft.workNodeId ? [draft.workNodeId] : []),
+      nodes
+    ).filter((id) => !startNodeIds.includes(id));
+    if (nodes.length === 0) {
+      throw new AppError("工作树还没有节点，请先创建节点后再安排。");
+    }
+    if (targetNodeIds.length === 0) {
+      throw new AppError("请至少选择一个今日目标节点。");
+    }
+    const inheritedStart = nodeProjection(startNodeIds, nodes.length);
+    const projectedTarget = nodeProjection([...startNodeIds, ...targetNodeIds], nodes.length);
+    const input = normalizeScheduleDraft({
+      ...draft,
+      startNodeIds,
+      targetNodeIds,
+      startProgress: inheritedStart,
+      targetProgress: Math.max(inheritedStart, projectedTarget)
+    });
     const id = await projectScheduleRepository.create(input);
     await publishDataChanged("schedule", id);
     return id;
   },
 
   async update(id: string, draft: ScheduleUpdateDraft): Promise<void> {
-    const normalized = normalizeScheduleDraft({ ...draft, projectId: "existing", scheduledDate: "2000-01-01" });
+    const schedule = await projectScheduleRepository.get(id);
+    if (!schedule) throw new AppError("安排不存在。");
+    const nodes = await projectScheduleRepository.listProjectNodes(schedule.projectId);
+    const targetNodeIds = uniqueValidNodeIds(draft.targetNodeIds, nodes)
+      .filter((id) => !schedule.startNodeIds.includes(id));
+    if (nodes.length === 0 || targetNodeIds.length === 0) {
+      throw new AppError("请至少选择一个今日目标节点。");
+    }
+    const normalized = normalizeScheduleDraft({
+      ...draft,
+      targetNodeIds,
+      projectId: schedule.projectId,
+      scheduledDate: schedule.scheduledDate,
+      startProgress: nodeProjection(schedule.startNodeIds, nodes.length),
+      targetProgress: nodeProjection([...schedule.startNodeIds, ...targetNodeIds], nodes.length)
+    });
     await projectScheduleRepository.update(id, {
       startProgress: normalized.startProgress,
       targetProgress: normalized.targetProgress,
-      note: normalized.note
+      note: normalized.note,
+      targetNodeIds
     });
     await publishDataChanged("schedule", id);
   },
 
-  async submitActual(id: string, scheduledDate: string, progress: number): Promise<void> {
+  async submitActual(id: string, scheduledDate: string, actualNodeIds: string[]): Promise<void> {
     if (!canSubmitActual(scheduledDate, todayKey())) {
       throw new AppError("未来日期的安排暂时不能提交实际进度。");
     }
-    await projectScheduleRepository.submitActual(id, validateActualProgress(progress));
+    const schedule = await projectScheduleRepository.get(id);
+    if (!schedule) throw new AppError("安排不存在。");
+    const nodes = await projectScheduleRepository.listProjectNodes(schedule.projectId);
+    const actualIds = uniqueValidNodeIds(actualNodeIds, nodes)
+      .filter((nodeId) => !schedule.startNodeIds.includes(nodeId));
+    const progress = nodeProjection([...schedule.startNodeIds, ...actualIds], nodes.length);
+    await projectScheduleRepository.submitActual(id, progress, actualIds);
     await publishDataChanged("progress", id);
   },
 
@@ -55,15 +126,23 @@ export const scheduleService = {
   },
 
   async reactivate(id: string, draft: ScheduleUpdateDraft): Promise<void> {
+    const schedule = await projectScheduleRepository.get(id);
+    if (!schedule) throw new AppError("安排不存在。");
+    const nodes = await projectScheduleRepository.listProjectNodes(schedule.projectId);
+    const targetNodeIds = uniqueValidNodeIds(draft.targetNodeIds, nodes)
+      .filter((id) => !schedule.startNodeIds.includes(id));
     const normalized = normalizeScheduleDraft({
       ...draft,
-      projectId: "existing",
-      scheduledDate: "2000-01-01"
+      projectId: schedule.projectId,
+      scheduledDate: schedule.scheduledDate,
+      startProgress: nodeProjection(schedule.startNodeIds, nodes.length),
+      targetProgress: nodeProjection([...schedule.startNodeIds, ...targetNodeIds], nodes.length)
     });
     await projectScheduleRepository.reactivate(id, {
       startProgress: normalized.startProgress,
       targetProgress: normalized.targetProgress,
-      note: normalized.note
+      note: normalized.note,
+      targetNodeIds
     });
     await publishDataChanged("schedule", id);
   }
