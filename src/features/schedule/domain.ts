@@ -8,6 +8,10 @@ export interface ProjectSchedule {
   projectId: string;
   projectName: string;
   projectColor: string;
+  projectType: "long_term" | "recurring";
+  projectCurrentProgress: number;
+  workNodeId: string | null;
+  workNodeTitle: string | null;
   scheduledDate: string;
   startProgress: number;
   targetProgress: number;
@@ -15,6 +19,10 @@ export interface ProjectSchedule {
   actualSubmittedAt: string | null;
   note: string;
   status: ScheduleStatus;
+  isRecurring: boolean;
+  startNodeIds: string[];
+  targetNodeIds: string[];
+  actualNodeIds: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -25,12 +33,23 @@ export interface ScheduleDraft {
   startProgress: number;
   targetProgress: number;
   note: string;
+  workNodeId?: string | null;
+  startNodeIds?: string[];
+  targetNodeIds?: string[];
 }
 
 export interface ScheduleUpdateDraft {
   startProgress: number;
   targetProgress: number;
   note: string;
+  targetNodeIds: string[];
+}
+
+export interface ScheduleNodeOption {
+  id: string;
+  title: string;
+  status: "not_started" | "in_progress" | "completed" | "blocked" | "skipped";
+  isOptional: boolean;
 }
 
 export function isCivilDate(value: string): boolean {

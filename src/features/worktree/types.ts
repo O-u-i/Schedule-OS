@@ -1,0 +1,98 @@
+export const NODE_STATUSES = [
+  "not_started",
+  "in_progress",
+  "completed",
+  "blocked",
+  "skipped"
+] as const;
+export type WorkNodeStatus = (typeof NODE_STATUSES)[number];
+
+export const EDGE_RELATIONS = [
+  "dependency",
+  "sequence",
+  "parallel",
+  "optional",
+  "merge",
+  "reference"
+] as const;
+export type EdgeRelation = (typeof EDGE_RELATIONS)[number];
+
+export type ProgressMode = "average" | "weighted";
+
+export interface WorkTree {
+  id: string;
+  projectId: string;
+  rootNodeId: string | null;
+  viewportX: number;
+  viewportY: number;
+  zoom: number;
+  settings: Record<string, unknown>;
+  isFavorite: boolean;
+  lastOpenedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkNode {
+  id: string;
+  treeId: string;
+  title: string;
+  description: string;
+  status: WorkNodeStatus;
+  weight: number;
+  includeInProgress: boolean;
+  isOptional: boolean;
+  nodeType: string;
+  positionX: number;
+  positionY: number;
+  width: number;
+  height: number;
+  deadline: string | null;
+  metadata: Record<string, unknown>;
+  scheduleEntryId: string | null;
+  scheduledDate: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkEdge {
+  id: string;
+  treeId: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  relationType: EdgeRelation;
+  isRequired: boolean;
+  label: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkTreeGraph {
+  tree: WorkTree;
+  nodes: WorkNode[];
+  edges: WorkEdge[];
+}
+
+export interface WorkNodeDraft {
+  title: string;
+  description: string;
+  status: WorkNodeStatus;
+  weight: number;
+  includeInProgress: boolean;
+  isOptional: boolean;
+  nodeType: string;
+  positionX: number;
+  positionY: number;
+  width: number;
+  height: number;
+  deadline: string | null;
+}
+
+export interface WorkEdgeDraft {
+  sourceNodeId: string;
+  targetNodeId: string;
+  relationType: EdgeRelation;
+  isRequired: boolean;
+  label: string | null;
+}

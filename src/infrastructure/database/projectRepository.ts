@@ -7,8 +7,22 @@ interface ProjectRow {
   name: string;
   description: string;
   current_progress: number;
+  progress_mode: Project["progressMode"];
+  progress_source: Project["progressSource"];
+  legacy_progress: number;
   status: Project["status"];
   color: Project["color"];
+  custom_color: string;
+  project_type: Project["projectType"];
+  recurrence_kind: Project["recurrenceKind"];
+  recurrence_value: number | null;
+  recurrence_start_date: string | null;
+  recurrence_end_date: string | null;
+  recurrence_count: number | null;
+  scheduled_days: number;
+  submitted_days: number;
+  average_actual_increase: number | null;
+  average_target_variance: number | null;
   archived_at: string | null;
   next_schedule_date: string | null;
   next_target_progress: number | null;
@@ -22,8 +36,22 @@ function mapProject(row: ProjectRow): Project {
     name: row.name,
     description: row.description,
     currentProgress: Number(row.current_progress),
+    progressMode: row.progress_mode,
+    progressSource: row.progress_source,
+    legacyProgress: Number(row.legacy_progress),
     status: row.status,
     color: row.color,
+    customColor: row.custom_color,
+    projectType: row.project_type,
+    recurrenceKind: row.recurrence_kind,
+    recurrenceValue: row.recurrence_value === null ? null : Number(row.recurrence_value),
+    recurrenceStartDate: row.recurrence_start_date,
+    recurrenceEndDate: row.recurrence_end_date,
+    recurrenceCount: row.recurrence_count === null ? null : Number(row.recurrence_count),
+    scheduledDays: Number(row.scheduled_days),
+    submittedDays: Number(row.submitted_days),
+    averageActualIncrease: row.average_actual_increase === null ? null : Number(row.average_actual_increase),
+    averageTargetVariance: row.average_target_variance === null ? null : Number(row.average_target_variance),
     archivedAt: row.archived_at,
     nextScheduleDate: row.next_schedule_date,
     nextTargetProgress:
@@ -34,8 +62,16 @@ function mapProject(row: ProjectRow): Project {
 }
 
 const PROJECT_QUERY = `
-  SELECT p.id, p.name, p.description, p.current_progress, p.status, p.color,
+  SELECT p.id, p.name, p.description, p.current_progress,
+         p.progress_mode, p.progress_source, p.legacy_progress, p.status, p.color,
+         p.custom_color, p.project_type, p.recurrence_kind, p.recurrence_value,
+         p.recurrence_start_date,
+         p.recurrence_end_date, p.recurrence_count,
          p.archived_at, p.created_at, p.updated_at,
+         COALESCE(stats.scheduled_days, 0) AS scheduled_days,
+         COALESCE(stats.submitted_days, 0) AS submitted_days,
+         stats.average_actual_increase,
+         stats.average_target_variance,
          (
            SELECT scheduled_date FROM project_schedules s
            WHERE s.project_id = p.id AND s.status = 'planned'
@@ -43,12 +79,23 @@ const PROJECT_QUERY = `
            ORDER BY s.scheduled_date ASC LIMIT 1
          ) AS next_schedule_date,
          (
-           SELECT target_progress FROM project_schedules s
+           SELECT json_array_length(target_node_ids) FROM project_schedules s
            WHERE s.project_id = p.id AND s.status = 'planned'
              AND s.scheduled_date >= date('now', 'localtime')
            ORDER BY s.scheduled_date ASC LIMIT 1
          ) AS next_target_progress
   FROM projects p
+  LEFT JOIN (
+    SELECT project_id,
+           SUM(CASE WHEN status != 'cancelled' THEN 1 ELSE 0 END) AS scheduled_days,
+           SUM(CASE WHEN status = 'submitted' THEN 1 ELSE 0 END) AS submitted_days,
+           ROUND(AVG(CASE WHEN status = 'submitted'
+                     THEN json_array_length(actual_node_ids) END), 1) AS average_actual_increase,
+           ROUND(AVG(CASE WHEN status = 'submitted'
+                     THEN json_array_length(actual_node_ids) - json_array_length(target_node_ids) END), 1) AS average_target_variance
+    FROM project_schedules
+    GROUP BY project_id
+  ) stats ON stats.project_id = p.id
 `;
 
 export const projectRepository = {
@@ -82,15 +129,22 @@ export const projectRepository = {
   },
 
   async create(input: ProjectDraft): Promise<string> {
+    const db = await getDatabase();
+    const id = crypto.randomUUID();
+    const timestamp = new Date().toISOString();
     try {
-      const db = await getDatabase();
-      const id = crypto.randomUUID();
-      const timestamp = new Date().toISOString();
       await db.execute(
         `INSERT INTO projects
-           (id, name, description, status, color, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $6)`,
-        [id, input.name, input.description, input.status, input.color, timestamp]
+           (id, name, description, status, color, custom_color, project_type,
+            recurrence_kind, recurrence_value, recurrence_start_date,
+            recurrence_end_date, recurrence_count, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)`,
+        [
+          id, input.name, input.description, input.status, input.color,
+          input.customColor, input.projectType, input.recurrenceKind,
+          input.recurrenceValue, input.recurrenceStartDate, input.recurrenceEndDate,
+          input.recurrenceCount, timestamp
+        ]
       );
       return id;
     } catch (error) {
@@ -104,9 +158,16 @@ export const projectRepository = {
       const result = await db.execute(
         `UPDATE projects
          SET name = $1, description = $2, status = $3, color = $4,
-             updated_at = $5
-         WHERE id = $6 AND archived_at IS NULL`,
-        [input.name, input.description, input.status, input.color, new Date().toISOString(), id]
+             custom_color = $5, project_type = $6, recurrence_kind = $7,
+             recurrence_value = $8, recurrence_start_date = $9,
+             recurrence_end_date = $10, recurrence_count = $11, updated_at = $12
+         WHERE id = $13 AND archived_at IS NULL`,
+        [
+          input.name, input.description, input.status, input.color, input.customColor,
+          input.projectType, input.recurrenceKind, input.recurrenceValue,
+          input.recurrenceStartDate, input.recurrenceEndDate, input.recurrenceCount,
+          new Date().toISOString(), id
+        ]
       );
       if (result.rowsAffected !== 1) throw new Error("project not found");
     } catch (error) {
@@ -126,6 +187,42 @@ export const projectRepository = {
       if (result.rowsAffected !== 1) throw new Error("project not found");
     } catch (error) {
       throw new AppError("归档项目失败。", error);
+    }
+  },
+
+  async listArchived(): Promise<Project[]> {
+    try {
+      const db = await getDatabase();
+      const rows = await db.select<ProjectRow[]>(
+        `${PROJECT_QUERY} WHERE p.archived_at IS NOT NULL
+         ORDER BY p.archived_at DESC`
+      );
+      return rows.map(mapProject);
+    } catch (error) {
+      throw new AppError("无法读取已归档项目。", error);
+    }
+  },
+
+  async setProgressMode(id: string, mode: Project["progressMode"]): Promise<void> {
+    try {
+      const db = await getDatabase();
+      const timestamp = new Date().toISOString();
+      const result = await db.execute(
+        `UPDATE projects SET progress_mode = $1, updated_at = $2
+         WHERE id = $3 AND archived_at IS NULL`,
+        [mode, timestamp, id]
+      );
+      if (result.rowsAffected !== 1) throw new Error("project not found");
+      await db.execute(
+        `UPDATE work_nodes SET weight = weight, updated_at = $1
+         WHERE id = (
+           SELECT n.id FROM work_nodes n JOIN work_trees t ON t.id = n.tree_id
+           WHERE t.project_id = $2 LIMIT 1
+         )`,
+        [timestamp, id]
+      );
+    } catch (error) {
+      throw new AppError("更新进度模式失败。", error);
     }
   }
 };

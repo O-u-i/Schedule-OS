@@ -6,6 +6,8 @@ import {
   type Project,
   type ProjectColor,
   type ProjectDraft,
+  type ProjectType,
+  type RecurrenceKind,
   type ProjectStatus
 } from "./domain";
 import { projectService } from "./projectService";
@@ -27,7 +29,14 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
     name: project?.name ?? "",
     description: project?.description ?? "",
     status: project?.status ?? "active",
-    color: project?.color ?? "ocean"
+    color: project?.color ?? "ocean",
+    customColor: project?.customColor ?? "#3778d4",
+    projectType: project?.projectType ?? "long_term",
+    recurrenceKind: project?.recurrenceKind ?? null,
+    recurrenceValue: project?.recurrenceValue ?? null,
+    recurrenceStartDate: project?.recurrenceStartDate ?? null,
+    recurrenceEndDate: project?.recurrenceEndDate ?? null,
+    recurrenceCount: project?.recurrenceCount ?? null
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -63,7 +72,7 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
   };
 
   return (
-    <Modal title={project ? "编辑项目" : "创建长期项目"} onClose={onClose}>
+    <Modal title={project ? "编辑项目" : "创建项目"} onClose={onClose}>
       <form className="form" onSubmit={submit}>
         <label className="field field--full">
           <span>项目名称 *</span>
@@ -85,6 +94,29 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
         </label>
         <div className="form__grid">
           <label className="field">
+            <span>项目类型</span>
+            <select
+              value={draft.projectType}
+              onChange={(event) => {
+                const projectType = event.target.value as ProjectType;
+                setDraft({
+                  ...draft,
+                  projectType,
+                  recurrenceKind: projectType === "recurring" ? draft.recurrenceKind ?? "weekly" : null,
+                  recurrenceValue: projectType === "recurring" ? draft.recurrenceValue ?? 1 : null,
+                  recurrenceStartDate: projectType === "recurring"
+                    ? draft.recurrenceStartDate ?? new Date().toISOString().slice(0, 10)
+                    : null,
+                  recurrenceEndDate: projectType === "recurring" ? draft.recurrenceEndDate : null,
+                  recurrenceCount: projectType === "recurring" ? draft.recurrenceCount : null
+                });
+              }}
+            >
+              <option value="long_term">长期项目</option>
+              <option value="recurring">周期项目 / 课程表</option>
+            </select>
+          </label>
+          <label className="field">
             <span>状态</span>
             <select
               value={draft.status}
@@ -97,22 +129,105 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
               ))}
             </select>
           </label>
-          <fieldset className="field color-field">
-            <legend>颜色</legend>
+        </div>
+        {draft.projectType === "recurring" && (
+          <div className="recurrence-fields">
+            <label className="field">
+              <span>周期方式</span>
+              <select
+                value={draft.recurrenceKind ?? "weekly"}
+                onChange={(event) => setDraft({
+                  ...draft,
+                  recurrenceKind: event.target.value as RecurrenceKind,
+                  recurrenceValue: 1
+                })}
+              >
+                <option value="weekly">每周星期 X</option>
+                <option value="monthly">每月 X 日</option>
+                <option value="interval">每隔 X 天</option>
+              </select>
+            </label>
+            <label className="field">
+              <span>
+                {draft.recurrenceKind === "weekly"
+                  ? "星期（1=周一，7=周日）"
+                  : draft.recurrenceKind === "monthly" ? "每月日期" : "间隔天数"}
+              </span>
+              <input
+                type="number"
+                min={1}
+                max={draft.recurrenceKind === "weekly" ? 7 : draft.recurrenceKind === "monthly" ? 31 : 365}
+                value={draft.recurrenceValue ?? 1}
+                onChange={(event) => setDraft({ ...draft, recurrenceValue: Number(event.target.value) })}
+              />
+            </label>
+            <label className="field">
+              <span>周期开始日期</span>
+              <input
+                type="date"
+                value={draft.recurrenceStartDate ?? ""}
+                onChange={(event) => setDraft({ ...draft, recurrenceStartDate: event.target.value })}
+              />
+            </label>
+            <label className="field">
+              <span>终止日期（二选一）</span>
+              <input
+                type="date"
+                value={draft.recurrenceEndDate ?? ""}
+                disabled={draft.recurrenceCount !== null}
+                onChange={(event) => setDraft({
+                  ...draft,
+                  recurrenceEndDate: event.target.value || null,
+                  recurrenceCount: null
+                })}
+              />
+            </label>
+            <label className="field">
+              <span>周期次数（二选一）</span>
+              <input
+                type="number"
+                min={1}
+                value={draft.recurrenceCount ?? ""}
+                disabled={draft.recurrenceEndDate !== null}
+                placeholder="例如 16 次"
+                onChange={(event) => setDraft({
+                  ...draft,
+                  recurrenceCount: event.target.value ? Number(event.target.value) : null,
+                  recurrenceEndDate: null
+                })}
+              />
+            </label>
+          </div>
+        )}
+        <fieldset className="field color-field">
+          <legend>项目颜色</legend>
+          <div className="color-picker-row">
+            <input
+              type="color"
+              value={draft.customColor}
+              onChange={(event) => setDraft({ ...draft, customColor: event.target.value })}
+              aria-label="自由选择项目颜色"
+            />
+            <code>{draft.customColor.toUpperCase()}</code>
             <div className="color-options">
               {PROJECT_COLORS.map((color) => (
                 <button
                   key={color}
                   type="button"
-                  className={`color-swatch color-swatch--${color} ${draft.color === color ? "is-selected" : ""}`}
-                  aria-label={`选择${color}颜色`}
-                  aria-pressed={draft.color === color}
-                  onClick={() => setDraft({ ...draft, color: color as ProjectColor })}
+                  className={`color-swatch color-swatch--${color}`}
+                  aria-label={`选择${color}预设颜色`}
+                  onClick={() => {
+                    const values: Record<ProjectColor, string> = {
+                      ocean: "#3778d4", violet: "#8064d8", emerald: "#2f9b79",
+                      amber: "#ca8a28", coral: "#d4685a", slate: "#6b7587"
+                    };
+                    setDraft({ ...draft, color, customColor: values[color] });
+                  }}
                 />
               ))}
             </div>
-          </fieldset>
-        </div>
+          </div>
+        </fieldset>
         {error && <div className="form-error" role="alert">{error}</div>}
         <footer className="form__actions form__actions--spread">
           <div>

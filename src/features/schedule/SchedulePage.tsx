@@ -20,6 +20,7 @@ interface EditorState {
   project: Project;
   date: string;
   schedule?: ProjectSchedule;
+  suggestedStartNodeIds?: string[];
 }
 
 export function SchedulePage() {
@@ -41,8 +42,13 @@ export function SchedulePage() {
   const openForProjectDate = async (project: Project, date: string) => {
     setActionError("");
     try {
-      const existing = await scheduleService.prepareDrop(project.id, date);
-      setEditor({ project, date, schedule: existing ?? undefined });
+      const prepared = await scheduleService.prepareDrop(project.id, date);
+      setEditor({
+        project,
+        date,
+        schedule: prepared.schedule ?? undefined,
+        suggestedStartNodeIds: prepared.startNodeIds
+      });
     } catch (cause) {
       setActionError(toErrorMessage(cause));
     }
@@ -143,6 +149,7 @@ export function SchedulePage() {
           project={editor.project}
           scheduledDate={editor.date}
           schedule={editor.schedule}
+          suggestedStartNodeIds={editor.suggestedStartNodeIds}
           onClose={() => setEditor(null)}
           onSaved={async () => {
             await Promise.all([workspace.reload(), projectsState.reload()]);

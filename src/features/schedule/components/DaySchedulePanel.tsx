@@ -1,5 +1,6 @@
 import type { ProjectSchedule } from "../domain";
 import { formatChineseDate } from "../../../shared/dates";
+import type { CSSProperties } from "react";
 
 interface DaySchedulePanelProps {
   date: string;
@@ -28,17 +29,20 @@ export function DaySchedulePanel({ date, schedules, onOpen }: DaySchedulePanelPr
             <button
               key={schedule.id}
               className={`day-schedule day-schedule--${schedule.projectColor}`}
+              style={{ "--project-color": schedule.projectColor } as CSSProperties}
               onClick={() => onOpen(schedule)}
             >
               <span className={`project-dot project-dot--${schedule.projectColor}`} />
               <div>
-                <strong>{schedule.projectName}</strong>
-                <span>{schedule.startProgress}% → {schedule.targetProgress}%</span>
+                <strong>{schedule.isRecurring ? "↻ " : ""}{schedule.projectName}</strong>
+                <span>
+                  起始 {schedule.startNodeIds.length} · 目标位置 {new Set([...schedule.startNodeIds, ...schedule.targetNodeIds]).size} 节点
+                </span>
                 {schedule.note && <small>{schedule.note}</small>}
               </div>
               <b>
                 {schedule.status === "submitted"
-                  ? `实际 ${schedule.actualProgress}%`
+                  ? `实际 ${new Set([...schedule.startNodeIds, ...schedule.actualNodeIds]).size} 节点`
                   : "待提交"}
               </b>
             </button>

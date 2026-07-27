@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { ProjectSchedule } from "../schedule/domain";
 import { scheduleService } from "../schedule/scheduleService";
 import { subscribeDataChanged } from "../../infrastructure/events/dataChangeBus";
@@ -8,7 +8,6 @@ import { toErrorMessage } from "../../shared/errors";
 
 export function WidgetPage() {
   const [schedules, setSchedules] = useState<ProjectSchedule[]>([]);
-  const [actuals, setActuals] = useState<Record<string, string>>({});
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -19,13 +18,6 @@ export function WidgetPage() {
     try {
       const items = await scheduleService.listToday(todayKey());
       setSchedules(items);
-      setActuals((current) => {
-        const next = { ...current };
-        for (const item of items) {
-          if (!(item.id in next)) next[item.id] = String(item.actualProgress ?? item.targetProgress);
-        }
-        return next;
-      });
       setError("");
     } catch (cause) {
       setError(toErrorMessage(cause));
@@ -57,7 +49,7 @@ export function WidgetPage() {
       await scheduleService.submitActual(
         schedule.id,
         schedule.scheduledDate,
-        Number(actuals[schedule.id])
+        schedule.targetNodeIds
       );
       await reload();
     } catch (cause) {
@@ -112,25 +104,18 @@ export function WidgetPage() {
           </div>
         )}
         {schedules.map((schedule) => (
-          <article key={schedule.id} className={`widget-item widget-item--${schedule.projectColor}`}>
+          <article
+            key={schedule.id}
+            className={`widget-item widget-item--${schedule.projectColor}`}
+            style={{ "--project-color": schedule.projectColor } as CSSProperties}
+          >
             <div className="widget-item__heading">
-              <strong>{schedule.projectName}</strong>
-              <span>{schedule.startProgress}% → {schedule.targetProgress}%</span>
+              <strong>{schedule.workNodeTitle ?? schedule.projectName}</strong>
+              <span>目标 {schedule.targetNodeIds.length} 个节点</span>
             </div>
             <div className="widget-item__submit">
-              <input
-                aria-label={`${schedule.projectName}实际进度`}
-                type="number"
-                min={0}
-                max={100}
-                value={actuals[schedule.id] ?? ""}
-                onChange={(event) =>
-                  setActuals({ ...actuals, [schedule.id]: event.target.value })
-                }
-              />
-              <span>%</span>
               <button disabled={busy === schedule.id} onClick={() => void submit(schedule)}>
-                {busy === schedule.id ? "…" : schedule.status === "submitted" ? "更新" : "完成"}
+                {busy === schedule.id ? "…" : schedule.status === "submitted" ? "重提目标节点" : "完成目标节点"}
               </button>
             </div>
           </article>

@@ -1,11 +1,16 @@
-# Personal Schedule OS
+# Soren Schedule OS
 
-Personal Schedule OS 是一款仅供个人使用的 Windows 本地桌面应用。它以长期项目为核心：把项目安排到日历中的某一天，设置起始进度和阶段目标，之后提交实际进度，项目卡片会同步显示最新真实状态。
+Soren Schedule OS 是一款仅供个人使用的 Windows 本地桌面应用。v2 在原有项目日历上加入工作树：用节点、依赖与分支拆解长期项目，并把节点完成度同步到安排区和桌面缩略窗。
 
-## v1.0.0 功能
+## v2.0.0-alpha.1 功能
 
 - 长期项目创建、编辑、状态、颜色和归档
 - 月历、选中日期详情和原生拖放安排
+- 每个项目自动拥有一个默认工作树，使用统一动态路由
+- 矩形节点、六种关系连线、缩放、平移、多选和自动布局
+- 节点编辑、复制、删除、会话内 Undo/Redo 和数据库自动保存
+- 平均节点与节点权重两种自动进度模式
+- 节点安排到日历，桌面缩略窗显示节点标题和项目自动进度
 - 同项目同日唯一安排，重复拖放直接打开已有安排
 - 起始、目标和实际进度管理
 - 下一次计划、下一目标和最新实际进度
@@ -26,6 +31,7 @@ Personal Schedule OS 是一款仅供个人使用的 Windows 本地桌面应用�
 npm.cmd install
 npm.cmd test
 npm.cmd run typecheck
+npm.cmd run lint
 npm.cmd run build
 npm.cmd run tauri dev
 ```
@@ -38,6 +44,17 @@ npm.cmd run tauri build -- --bundles nsis
 
 ## 数据
 
-业务数据库位于 Tauri AppConfig 目录下的 `personal-schedule-os.sqlite3`。任务旧模型只在 `legacy_tasks` 中保留用于迁移审计，新应用不会读取或写入它。恢复备份前请关闭其它可能访问数据库的旧版本程序。
+业务数据库位于 Tauri AppConfig 目录下的 `personal-schedule-os.sqlite3`。v3 migration 为旧项目幂等创建默认工作树，并把旧项目进度保存在 `legacy_progress`；用户创建首个有效节点后切换为工作树自动进度。任务旧模型仍只在 `legacy_tasks` 中保留用于迁移审计。
 
-产品、架构、数据模型、路线图、验收标准与决策记录位于 `docs/`。
+升级前应用会生成 `personal-schedule-os.pre-v3.sqlite3` 安全副本。也可在设置页导出 `.sqlite3` 备份；恢复时会先校验 SQLite 完整性、schema version 和必要数据表，恢复失败不会覆盖当前数据库。
+
+## 快速使用
+
+1. 在“安排”或“工作树”中新建项目；两个入口创建的是同一个 Project。
+2. 打开“工作树”，从左侧选择项目。双击空白画布或点“＋ 节点”。
+3. 从节点右侧连接点拖到另一节点左侧连接点；选中连线可修改关系。
+4. 在右侧把节点状态改为“已完成”，项目进度会自动更新。
+5. 在节点详情选择日期并创建安排，安排区和桌面缩略窗会同步显示。
+6. `Ctrl+Z` 撤销，`Ctrl+Shift+Z` 重做，`Ctrl+D` 复制，`Delete` 删除（删除前确认）。
+
+完整设计、迁移策略、快捷键、已知限制与扩展方式见 [工作树架构](docs/worktree-architecture.md)。

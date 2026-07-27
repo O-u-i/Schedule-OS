@@ -1,4 +1,5 @@
 import type { ProjectDragState } from "../useProjectPointerDrag";
+import type { CSSProperties } from "react";
 
 export function ProjectDragOverlay({
   state,
@@ -16,7 +17,10 @@ export function ProjectDragOverlay({
         state.overDate ? "is-over-date" : "",
         animated ? "is-animated" : ""
       ].filter(Boolean).join(" ")}
-      style={{ transform: `translate3d(${state.x + 14}px, ${state.y + 14}px, 0)` }}
+      style={{
+        transform: `translate3d(${state.x + 14}px, ${state.y + 14}px, 0)`,
+        "--project-color": state.project.customColor
+      } as CSSProperties}
       aria-hidden="true"
     >
       <span className={`project-dot project-dot--${state.project.color}`} />

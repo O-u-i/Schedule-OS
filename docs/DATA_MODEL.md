@@ -1,5 +1,7 @@
 # 数据模型
 
+schema v3 新增工作树表，schema v4 原子初始化新项目的默认工作树，schema v5 原子处理图恢复、节点删除关联清理和批量位置保存，schema v6 新增节点尺寸、自由项目颜色、周期项目和安排统计所需字段，schema v7 新增节点集合里程碑与周期终止条件。详见 [worktree-architecture.md](worktree-architecture.md)。
+
 ## projects
 
 - `id`：UUID 文本主键
