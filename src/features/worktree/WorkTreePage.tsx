@@ -13,7 +13,10 @@ import { EdgeEditor } from "./components/EdgeEditor";
 import { NodeDetailPanel } from "./components/NodeDetailPanel";
 import { WorkTreeCanvas } from "./components/WorkTreeCanvas";
 import { WorkTreeSidebar } from "./components/WorkTreeSidebar";
+import { FolderForm } from "./components/FolderForm";
+import { folderService } from "./folderService";
 import { useHistory } from "./hooks/useHistory";
+import { useProjectFolders } from "./useProjectFolders";
 import type { EdgeRelation, WorkNodeDraft, WorkTreeGraph } from "./types";
 import { autoLayout } from "./utils/autoLayout";
 import { workTreeService } from "./workTreeService";
@@ -26,6 +29,7 @@ export function WorkTreePage() {
   const { projectId } = useParams();
   const navigate = useNavigate();
   const projectsState = useProjects();
+  const foldersState = useProjectFolders();
   const history = useHistory<WorkTreeGraph | null>(null);
   const resetHistory = history.reset;
   const [project, setProject] = useState<Project | null>(null);
@@ -34,11 +38,48 @@ export function WorkTreePage() {
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [creatingProject, setCreatingProject] = useState(false);
   const [editingProject, setEditingProject] = useState(false);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saveState, setSaveState] = useState<"saved" | "saving" | "failed">("saved");
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const editingFolder = foldersState.catalog.folders.find((folder) => folder.id === editingFolderId);
+
+  const moveProjectToFolder = async (id: string, folderId: string | null) => {
+    try {
+      await folderService.moveProject(id, folderId);
+      await foldersState.reload();
+    } catch (cause) {
+      setError(toErrorMessage(cause));
+    }
+  };
+
+  const deleteFolder = async (id: string) => {
+    const folder = foldersState.catalog.folders.find((item) => item.id === id);
+    if (!folder || !window.confirm(`删除文件夹“${folder.name}”？内部项目会移到未归类，项目和安排不会删除。`)) return;
+    try {
+      await folderService.delete(id);
+      await foldersState.reload();
+    } catch (cause) {
+      setError(toErrorMessage(cause));
+    }
+  };
+
+  const sidebarProps = {
+    projects: projectsState.projects,
+    folders: foldersState.catalog,
+    folderGraphs: foldersState.graphs,
+    loading: projectsState.loading || foldersState.loading,
+    onSelect: (id: string) => navigate(`/work-trees/${id}`),
+    onSelectFolder: (id: string) => navigate(`/work-trees/folders/${id}`),
+    onCreate: () => setCreatingProject(true),
+    onCreateFolder: () => setCreatingFolder(true),
+    onEditFolder: (id: string) => setEditingFolderId(id),
+    onDeleteFolder: (id: string) => void deleteFolder(id),
+    onMoveProject: (id: string, folderId: string | null) => void moveProjectToFolder(id, folderId)
+  };
 
   const enqueueSave = useCallback((action: () => Promise<void>) => {
     const run = saveQueue.current.then(action, action);
@@ -89,9 +130,12 @@ export function WorkTreePage() {
       if (projectId && (payload.entity === "project" || payload.entity === "progress")) {
         void projectService.get(projectId).then((value) => value && setProject(value));
       }
+      if (projectId && payload.entity === "worktree") {
+        void load(projectId, false, false);
+      }
     }).then((value) => { cleanup = value; });
     return () => cleanup();
-  }, [projectId]);
+  }, [load, projectId]);
 
   const persist = async (action: () => Promise<void>) => {
     if (!projectId || !graph) return;
@@ -256,13 +300,14 @@ export function WorkTreePage() {
   if (!projectId && projectsState.projects.length === 0 && !projectsState.loading) {
     return (
       <div className="worktree-page worktree-page--empty">
-        <WorkTreeSidebar projects={[]} loading={false} onSelect={() => undefined} onCreate={() => setCreatingProject(true)} />
+        <WorkTreeSidebar {...sidebarProps} />
         <div className="worktree-welcome">
           <h1>用工作树拆解长期项目</h1>
           <p>创建项目后，从第一个节点开始规划依赖、分支和完成路径。</p>
           <button className="button button--primary" onClick={() => setCreatingProject(true)}>创建第一个项目</button>
         </div>
         {creatingProject && <ProjectForm onClose={() => setCreatingProject(false)} onSaved={projectsState.reload} />}
+        {creatingFolder && <FolderForm onClose={() => setCreatingFolder(false)} onSaved={async (id) => { await foldersState.reload(); navigate(`/work-trees/folders/${id}`); }} />}
       </div>
     );
   }
@@ -270,12 +315,9 @@ export function WorkTreePage() {
   return (
     <div className="worktree-page">
       <WorkTreeSidebar
-        projects={projectsState.projects}
+        {...sidebarProps}
         selectedId={projectId}
         favoriteProjectId={graph?.tree.isFavorite ? projectId : undefined}
-        loading={projectsState.loading}
-        onSelect={(id) => navigate(`/work-trees/${id}`)}
-        onCreate={() => setCreatingProject(true)}
       />
       <section className="worktree-main">
         {project && graph && (
@@ -415,6 +457,14 @@ export function WorkTreePage() {
         />
       ) : null}
       {creatingProject && <ProjectForm onClose={() => setCreatingProject(false)} onSaved={async () => { await projectsState.reload(); }} />}
+      {creatingFolder && <FolderForm onClose={() => setCreatingFolder(false)} onSaved={async (id) => { await foldersState.reload(); navigate(`/work-trees/folders/${id}`); }} />}
+      {editingFolder && (
+        <FolderForm
+          folder={editingFolder}
+          onClose={() => setEditingFolderId(null)}
+          onSaved={async () => { await foldersState.reload(); }}
+        />
+      )}
       {editingProject && project && (
         <ProjectForm
           project={project}

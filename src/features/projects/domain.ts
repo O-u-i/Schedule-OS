@@ -13,6 +13,34 @@ export const PROJECT_COLORS = [
   "slate"
 ] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
+
+export interface ProjectColorPreset {
+  id: string;
+  label: string;
+  hex: string;
+  legacyColor: ProjectColor;
+}
+
+export const PROJECT_COLOR_PRESETS: readonly ProjectColorPreset[] = [
+  { id: "sky", label: "天蓝", hex: "#3B82F6", legacyColor: "ocean" },
+  { id: "ocean", label: "海蓝", hex: "#2563EB", legacyColor: "ocean" },
+  { id: "indigo", label: "靛蓝", hex: "#4F46E5", legacyColor: "ocean" },
+  { id: "violet", label: "紫罗兰", hex: "#7C3AED", legacyColor: "violet" },
+  { id: "purple", label: "深紫", hex: "#9333EA", legacyColor: "violet" },
+  { id: "magenta", label: "洋红", hex: "#C026D3", legacyColor: "violet" },
+  { id: "rose", label: "玫红", hex: "#E11D48", legacyColor: "coral" },
+  { id: "red", label: "红色", hex: "#DC2626", legacyColor: "coral" },
+  { id: "coral", label: "珊瑚", hex: "#EA580C", legacyColor: "coral" },
+  { id: "orange", label: "橙色", hex: "#F97316", legacyColor: "amber" },
+  { id: "amber", label: "琥珀", hex: "#D97706", legacyColor: "amber" },
+  { id: "yellow", label: "金黄", hex: "#CA8A04", legacyColor: "amber" },
+  { id: "lime", label: "青柠", hex: "#65A30D", legacyColor: "emerald" },
+  { id: "green", label: "绿色", hex: "#16A34A", legacyColor: "emerald" },
+  { id: "emerald", label: "翠绿", hex: "#059669", legacyColor: "emerald" },
+  { id: "teal", label: "青色", hex: "#0D9488", legacyColor: "emerald" },
+  { id: "cyan", label: "湖蓝", hex: "#0891B2", legacyColor: "ocean" },
+  { id: "slate", label: "石板灰", hex: "#64748B", legacyColor: "slate" }
+] as const;
 export type ProjectType = "long_term" | "recurring";
 export type RecurrenceKind = "weekly" | "monthly" | "interval";
 

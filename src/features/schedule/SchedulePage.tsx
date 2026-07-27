@@ -66,9 +66,32 @@ export function SchedulePage() {
 
   const { dragState, startDrag } = useProjectPointerDrag(onProjectDrop);
 
-  const openSchedule = (schedule: ProjectSchedule) => {
+  const resetProjectProgress = async (project: Project) => {
+    if (!window.confirm(`将“${project.name}”全部工作树节点设为“未开始”，并把进度清零？历史安排会保留。`)) return;
+    setActionError("");
+    try {
+      await scheduleService.resetProjectProgress(project.id);
+      await Promise.all([workspace.reload(), projectsState.reload()]);
+    } catch (cause) {
+      setActionError(toErrorMessage(cause));
+    }
+  };
+
+  const openSchedule = async (schedule: ProjectSchedule) => {
     const project = projectsState.projects.find((item) => item.id === schedule.projectId);
-    if (project) setEditor({ project, date: schedule.scheduledDate, schedule });
+    if (!project) return;
+    setActionError("");
+    try {
+      const prepared = await scheduleService.prepareDrop(project.id, schedule.scheduledDate);
+      setEditor({
+        project,
+        date: schedule.scheduledDate,
+        schedule,
+        suggestedStartNodeIds: prepared.startNodeIds
+      });
+    } catch (cause) {
+      setActionError(toErrorMessage(cause));
+    }
   };
 
   return (
@@ -102,6 +125,7 @@ export function SchedulePage() {
           onEdit={setEditingProject}
           onArrange={setArrangingProject}
           onHistory={setHistoryProject}
+          onResetProgress={(project) => void resetProjectProgress(project)}
           onPointerDragStart={startDrag}
         />
         <div className="calendar-workspace">
@@ -110,7 +134,7 @@ export function SchedulePage() {
             byDate={workspace.byDate}
             selectedDate={workspace.selectedDate}
             onSelectDate={workspace.setSelectedDate}
-            onOpenSchedule={openSchedule}
+            onOpenSchedule={(schedule) => void openSchedule(schedule)}
             dragging={dragState.active}
             pointerOverDate={dragState.overDate}
             dropPulseDate={dropPulseDate}
@@ -119,7 +143,7 @@ export function SchedulePage() {
           <DaySchedulePanel
             date={workspace.selectedDate}
             schedules={selectedSchedules}
-            onOpen={openSchedule}
+            onOpen={(schedule) => void openSchedule(schedule)}
           />
         </div>
       </div>

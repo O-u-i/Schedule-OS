@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeProjectDraft } from "./domain";
+import { normalizeProjectDraft, PROJECT_COLOR_PRESETS } from "./domain";
 
 describe("project domain", () => {
   it("normalizes a valid project", () => {
@@ -66,5 +66,11 @@ describe("project domain", () => {
         recurrenceCount: 12
       })
     ).toThrow("只能填写一个");
+  });
+
+  it("offers 18 unique custom color presets without extending the legacy enum", () => {
+    expect(PROJECT_COLOR_PRESETS).toHaveLength(18);
+    expect(new Set(PROJECT_COLOR_PRESETS.map((preset) => preset.hex)).size).toBe(18);
+    expect(PROJECT_COLOR_PRESETS.every((preset) => /^#[0-9A-F]{6}$/i.test(preset.hex))).toBe(true);
   });
 });

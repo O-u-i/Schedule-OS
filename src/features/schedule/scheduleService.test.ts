@@ -12,7 +12,8 @@ const repository = vi.hoisted(() => ({
   update: vi.fn(),
   submitActual: vi.fn(),
   cancel: vi.fn(),
-  reactivate: vi.fn()
+  reactivate: vi.fn(),
+  resetProjectProgress: vi.fn()
 }));
 
 const publishDataChanged = vi.hoisted(() => vi.fn());
@@ -101,12 +102,12 @@ describe("schedule service", () => {
 
   it("rejects actual progress for a future schedule", async () => {
     await expect(
-      scheduleService.submitActual("schedule", "2026-07-28", [])
+      scheduleService.submitActual("schedule", "2026-07-28", {})
     ).rejects.toThrow("未来日期");
     expect(repository.submitActual).not.toHaveBeenCalled();
   });
 
-  it("submits concrete actual nodes on the scheduled day", async () => {
+  it("allows the actual snapshot to fall below the inherited start and syncs statuses", async () => {
     repository.get.mockResolvedValue({
       id: "schedule",
       projectId: "project",
@@ -117,8 +118,52 @@ describe("schedule service", () => {
       { id: "b", title: "B", status: "not_started", isOptional: false }
     ]);
     repository.submitActual.mockResolvedValue(undefined);
-    await scheduleService.submitActual("schedule", "2026-07-27", ["b"]);
-    expect(repository.submitActual).toHaveBeenCalledWith("schedule", 100, ["b"]);
+    await scheduleService.submitActual("schedule", "2026-07-27", {
+      a: "not_started",
+      b: "completed"
+    });
+    expect(repository.submitActual).toHaveBeenCalledWith(
+      "schedule",
+      50,
+      ["b"],
+      { a: "not_started", b: "completed" }
+    );
     expect(publishDataChanged).toHaveBeenCalledWith("progress", "schedule");
+  });
+
+  it("recomputes and saves a planned schedule start snapshot", async () => {
+    repository.get.mockResolvedValue({
+      id: "schedule",
+      projectId: "project",
+      scheduledDate: "2026-07-27",
+      startNodeIds: ["a"]
+    });
+    repository.listProjectNodes.mockResolvedValue([
+      { id: "a", title: "A", status: "completed", isOptional: false },
+      { id: "b", title: "B", status: "completed", isOptional: false },
+      { id: "c", title: "C", status: "not_started", isOptional: false }
+    ]);
+    await scheduleService.update("schedule", {
+      startProgress: 0,
+      targetProgress: 0,
+      note: "",
+      startNodeIds: ["b"],
+      targetNodeIds: ["c"]
+    });
+    expect(repository.update).toHaveBeenCalledWith("schedule", expect.objectContaining({
+      startNodeIds: ["b"],
+      targetNodeIds: ["c"],
+      startProgress: 33,
+      targetProgress: 67
+    }));
+  });
+
+  it("resets project progress and invalidates schedule and work tree views", async () => {
+    repository.resetProjectProgress.mockResolvedValue(undefined);
+    await scheduleService.resetProjectProgress("project");
+    expect(repository.resetProjectProgress).toHaveBeenCalledWith("project");
+    expect(publishDataChanged).toHaveBeenCalledWith("schedule", "project");
+    expect(publishDataChanged).toHaveBeenCalledWith("worktree", "project");
+    expect(publishDataChanged).toHaveBeenCalledWith("progress", "project");
   });
 });

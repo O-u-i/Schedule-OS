@@ -28,6 +28,7 @@ interface ScheduleRow {
   start_node_ids: string;
   target_node_ids: string;
   actual_node_ids: string;
+  actual_node_statuses: string;
   created_at: string;
   updated_at: string;
 }
@@ -40,6 +41,7 @@ const SELECT = `
          s.scheduled_date, s.start_progress, s.target_progress,
          s.actual_progress, s.actual_submitted_at, s.note, s.status, s.is_recurring,
          s.start_node_ids, s.target_node_ids, s.actual_node_ids,
+         s.actual_node_statuses,
          s.created_at, s.updated_at
   FROM project_schedules s
   JOIN projects p ON p.id = s.project_id
@@ -55,6 +57,21 @@ function mapSchedule(row: ScheduleRow): ProjectSchedule {
         : [];
     } catch {
       return [];
+    }
+  };
+  const parseStatuses = (value: string): ProjectSchedule["actualNodeStatuses"] => {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      return Object.fromEntries(
+        Object.entries(parsed).filter(
+          (entry): entry is [string, ProjectSchedule["actualNodeStatuses"][string]] =>
+            typeof entry[1] === "string"
+            && ["not_started", "in_progress", "completed", "blocked", "skipped"].includes(entry[1])
+        )
+      );
+    } catch {
+      return {};
     }
   };
   return {
@@ -77,6 +94,7 @@ function mapSchedule(row: ScheduleRow): ProjectSchedule {
     startNodeIds: parseIds(row.start_node_ids),
     targetNodeIds: parseIds(row.target_node_ids),
     actualNodeIds: parseIds(row.actual_node_ids),
+    actualNodeStatuses: parseStatuses(row.actual_node_statuses),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -198,11 +216,12 @@ export const projectScheduleRepository = {
       const result = await db.execute(
         `UPDATE project_schedules
          SET start_progress = $1, target_progress = $2, note = $3,
-             target_node_ids = $4, updated_at = $5
-         WHERE id = $6 AND status = 'planned'`,
+             start_node_ids = $4, target_node_ids = $5, updated_at = $6
+         WHERE id = $7 AND status = 'planned'`,
         [
           input.startProgress, input.targetProgress, input.note,
-          JSON.stringify(input.targetNodeIds), new Date().toISOString(), id
+          JSON.stringify(input.startNodeIds), JSON.stringify(input.targetNodeIds),
+          new Date().toISOString(), id
         ]
       );
       if (result.rowsAffected !== 1) throw new Error("planned schedule not found");
@@ -211,15 +230,23 @@ export const projectScheduleRepository = {
     }
   },
 
-  async submitActual(id: string, progress: number, actualNodeIds: string[]): Promise<void> {
+  async submitActual(
+    id: string,
+    progress: number,
+    actualNodeIds: string[],
+    nodeStatuses: ProjectSchedule["actualNodeStatuses"]
+  ): Promise<void> {
     try {
       const db = await getDatabase();
       const timestamp = new Date().toISOString();
       await db.execute(
         `INSERT INTO schedule_node_submission_requests
-           (id, schedule_id, actual_node_ids, actual_progress, submitted_at)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [crypto.randomUUID(), id, JSON.stringify(actualNodeIds), progress, timestamp]
+           (id, schedule_id, actual_node_ids, actual_progress, submitted_at, node_statuses)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          crypto.randomUUID(), id, JSON.stringify(actualNodeIds), progress,
+          timestamp, JSON.stringify(nodeStatuses)
+        ]
       );
     } catch (error) {
       throw new AppError("提交实际进度失败。请确认安排日期不是未来日期。", error);
@@ -233,7 +260,8 @@ export const projectScheduleRepository = {
       const result = await db.execute(
         `UPDATE project_schedules
          SET status = 'cancelled', actual_progress = NULL,
-             actual_submitted_at = NULL, actual_node_ids = '[]', updated_at = $1
+             actual_submitted_at = NULL, actual_node_ids = '[]',
+             actual_node_statuses = '{}', updated_at = $1
          WHERE id = $2 AND status != 'cancelled'`,
         [timestamp, id]
       );
@@ -249,11 +277,13 @@ export const projectScheduleRepository = {
       const result = await db.execute(
         `UPDATE project_schedules
          SET start_progress = $1, target_progress = $2, note = $3,
-             target_node_ids = $4, status = 'planned', updated_at = $5
-         WHERE id = $6 AND status = 'cancelled'`,
+             start_node_ids = $4, target_node_ids = $5,
+             status = 'planned', updated_at = $6
+         WHERE id = $7 AND status = 'cancelled'`,
         [
           input.startProgress, input.targetProgress, input.note,
-          JSON.stringify(input.targetNodeIds), new Date().toISOString(), id
+          JSON.stringify(input.startNodeIds), JSON.stringify(input.targetNodeIds),
+          new Date().toISOString(), id
         ]
       );
       if (result.rowsAffected !== 1) throw new Error("cancelled schedule not found");
@@ -281,18 +311,16 @@ export const projectScheduleRepository = {
     try {
       const db = await getDatabase();
       const previous = await db.select<Array<{
-        start_node_ids: string;
         actual_node_ids: string;
       }>>(
-        `SELECT start_node_ids, actual_node_ids FROM project_schedules
+        `SELECT actual_node_ids FROM project_schedules
          WHERE project_id = $1 AND scheduled_date < $2 AND status = 'submitted'
          ORDER BY scheduled_date DESC, updated_at DESC LIMIT 1`,
         [projectId, date]
       );
       if (previous[0]) {
-        const start = JSON.parse(previous[0].start_node_ids) as string[];
         const actual = JSON.parse(previous[0].actual_node_ids) as string[];
-        return [...new Set([...start, ...actual])];
+        return [...new Set(actual)];
       }
       const completed = await db.select<Array<{ id: string }>>(
         `SELECT n.id FROM work_nodes n
@@ -319,7 +347,6 @@ export const projectScheduleRepository = {
         `SELECT n.id, n.title, n.status, n.is_optional
          FROM work_nodes n JOIN work_trees t ON t.id = n.tree_id
          WHERE t.project_id = $1 AND t.view_key = 'default'
-           AND n.status != 'skipped'
          ORDER BY n.created_at ASC`,
         [projectId]
       );
@@ -345,6 +372,19 @@ export const projectScheduleRepository = {
       if (result.rowsAffected !== 1) throw new Error("schedule not found");
     } catch (error) {
       throw new AppError("关联节点安排失败。", error);
+    }
+  },
+
+  async resetProjectProgress(projectId: string): Promise<void> {
+    try {
+      const db = await getDatabase();
+      await db.execute(
+        `INSERT INTO project_progress_reset_requests (id,project_id,created_at)
+         VALUES ($1,$2,$3)`,
+        [crypto.randomUUID(), projectId, new Date().toISOString()]
+      );
+    } catch (error) {
+      throw new AppError("项目进度清零失败，原进度已保留。", error);
     }
   }
 };

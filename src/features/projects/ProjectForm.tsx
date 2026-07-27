@@ -2,9 +2,8 @@ import { useState, type FormEvent } from "react";
 import { Modal } from "../../shared/components/Modal";
 import { toErrorMessage } from "../../shared/errors";
 import {
-  PROJECT_COLORS,
+  PROJECT_COLOR_PRESETS,
   type Project,
-  type ProjectColor,
   type ProjectDraft,
   type ProjectType,
   type RecurrenceKind,
@@ -210,19 +209,19 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
             />
             <code>{draft.customColor.toUpperCase()}</code>
             <div className="color-options">
-              {PROJECT_COLORS.map((color) => (
+              {PROJECT_COLOR_PRESETS.map((preset) => (
                 <button
-                  key={color}
+                  key={preset.id}
                   type="button"
-                  className={`color-swatch color-swatch--${color}`}
-                  aria-label={`选择${color}预设颜色`}
-                  onClick={() => {
-                    const values: Record<ProjectColor, string> = {
-                      ocean: "#3778d4", violet: "#8064d8", emerald: "#2f9b79",
-                      amber: "#ca8a28", coral: "#d4685a", slate: "#6b7587"
-                    };
-                    setDraft({ ...draft, color, customColor: values[color] });
-                  }}
+                  className="color-swatch"
+                  style={{ background: preset.hex }}
+                  aria-label={`选择${preset.label}预设颜色`}
+                  title={preset.label}
+                  onClick={() => setDraft({
+                    ...draft,
+                    color: preset.legacyColor,
+                    customColor: preset.hex
+                  })}
                 />
               ))}
             </div>

@@ -10,6 +10,7 @@ interface ProjectRailProps {
   onEdit: (project: Project) => void;
   onArrange: (project: Project) => void;
   onHistory: (project: Project) => void;
+  onResetProgress: (project: Project) => void;
   onPointerDragStart: (project: Project, event: PointerEvent<HTMLElement>) => void;
 }
 
@@ -21,6 +22,7 @@ export function ProjectRail({
   onEdit,
   onArrange,
   onHistory,
+  onResetProgress,
   onPointerDragStart
 }: ProjectRailProps) {
   const longTermProjects = projects.filter((project) => project.projectType === "long_term");
@@ -33,6 +35,7 @@ export function ProjectRail({
       onEdit={() => onEdit(project)}
       onArrange={() => onArrange(project)}
       onHistory={() => onHistory(project)}
+      onResetProgress={() => onResetProgress(project)}
       onPointerDragStart={(event) => onPointerDragStart(project, event)}
     />
   );

@@ -46,10 +46,15 @@ export function WidgetPage() {
   const submit = async (schedule: ProjectSchedule) => {
     setBusy(schedule.id);
     try {
+      const nodes = await scheduleService.listProjectNodes(schedule.projectId);
+      const targetIds = new Set(schedule.targetNodeIds);
       await scheduleService.submitActual(
         schedule.id,
         schedule.scheduledDate,
-        schedule.targetNodeIds
+        Object.fromEntries(nodes.map((node) => [
+          node.id,
+          targetIds.has(node.id) ? "completed" : node.status
+        ]))
       );
       await reload();
     } catch (cause) {

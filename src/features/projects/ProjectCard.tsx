@@ -1,6 +1,6 @@
 import { formatChineseDate, formatDateTime } from "../../shared/dates";
 import { ProgressBar } from "../../shared/components/ProgressBar";
-import { useState, type CSSProperties, type PointerEvent } from "react";
+import { useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import type { Project } from "./domain";
 
 interface ProjectCardProps {
@@ -9,6 +9,7 @@ interface ProjectCardProps {
   onEdit: () => void;
   onArrange: () => void;
   onHistory: () => void;
+  onResetProgress: () => void;
   onPointerDragStart: (event: PointerEvent<HTMLElement>) => void;
 }
 
@@ -18,15 +19,28 @@ export function ProjectCard({
   onEdit,
   onArrange,
   onHistory,
+  onResetProgress,
   onPointerDragStart
 }: ProjectCardProps) {
   const [expanded, setExpanded] = useState(false);
+  const toggleFromKeyboard = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      setExpanded((value) => !value);
+    }
+  };
+
   return (
     <article
       className={`project-card project-card--${project.color} ${expanded ? "is-expanded" : ""}`}
       style={{ "--project-color": project.customColor } as CSSProperties}
       onPointerDown={onPointerDragStart}
       onClick={() => setExpanded((value) => !value)}
+      onKeyDown={toggleFromKeyboard}
+      tabIndex={0}
+      role="button"
+      aria-expanded={expanded}
     >
       <div className="project-card__top">
         <div className="project-card__drag-cue" aria-hidden="true">
@@ -61,6 +75,7 @@ export function ProjectCard({
           </dl>
           <div className="project-card__buttons">
             <button className="button button--soft" onClick={(event) => { event.stopPropagation(); onArrange(); }}>安排到日期</button>
+            <button className="button button--danger-ghost" onClick={(event) => { event.stopPropagation(); onResetProgress(); }}>进度清零</button>
             <button className="button button--ghost" onClick={(event) => { event.stopPropagation(); onHistory(); }}>历史</button>
             <button className="button button--ghost" onClick={(event) => { event.stopPropagation(); onEdit(); }}>编辑</button>
           </div>

@@ -1,4 +1,5 @@
 import { AppError } from "../../shared/errors";
+import type { WorkNodeStatus } from "../worktree/types";
 
 export const SCHEDULE_STATUSES = ["planned", "submitted", "cancelled"] as const;
 export type ScheduleStatus = (typeof SCHEDULE_STATUSES)[number];
@@ -23,6 +24,7 @@ export interface ProjectSchedule {
   startNodeIds: string[];
   targetNodeIds: string[];
   actualNodeIds: string[];
+  actualNodeStatuses: Record<string, WorkNodeStatus>;
   createdAt: string;
   updatedAt: string;
 }
@@ -42,6 +44,7 @@ export interface ScheduleUpdateDraft {
   startProgress: number;
   targetProgress: number;
   note: string;
+  startNodeIds: string[];
   targetNodeIds: string[];
 }
 

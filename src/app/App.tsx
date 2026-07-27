@@ -10,6 +10,11 @@ const WorkTreePage = lazy(() =>
     default: module.WorkTreePage
   }))
 );
+const FolderWorkTreePage = lazy(() =>
+  import("../features/worktree/FolderWorkTreePage").then((module) => ({
+    default: module.FolderWorkTreePage
+  }))
+);
 
 export function App() {
   return (
@@ -20,6 +25,7 @@ export function App() {
             <Route index element={<SchedulePage />} />
             <Route path="work-trees" element={<Suspense fallback={<div className="state-card">正在加载工作树编辑器…</div>}><WorkTreePage /></Suspense>} />
             <Route path="work-trees/:projectId" element={<Suspense fallback={<div className="state-card">正在加载工作树编辑器…</div>}><WorkTreePage /></Suspense>} />
+            <Route path="work-trees/folders/:folderId" element={<Suspense fallback={<div className="state-card">正在加载文件夹工作树…</div>}><FolderWorkTreePage /></Suspense>} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

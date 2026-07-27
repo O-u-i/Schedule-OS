@@ -4,7 +4,7 @@ const EVENT_NAME = "schedule-data-changed";
 const DOM_EVENT = "personal-schedule-data-changed";
 
 export interface DataChangePayload {
-  entity: "project" | "schedule" | "progress" | "worktree" | "settings";
+  entity: "project" | "schedule" | "progress" | "worktree" | "folder" | "settings";
   id?: string;
 }
 

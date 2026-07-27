@@ -69,7 +69,7 @@ export function MonthCalendar({
                 {day}
               </button>
               <div className="calendar-day__items">
-                {items.slice(0, 3).map((schedule) => (
+                {items.slice(0, 6).map((schedule) => (
                   <button
                     key={schedule.id}
                     className={`schedule-chip schedule-chip--${schedule.projectColor}`}
@@ -84,7 +84,7 @@ export function MonthCalendar({
                     <strong>{schedule.status === "submitted" ? `${schedule.actualNodeIds.length}✓` : `${schedule.targetNodeIds.length} 节点`}</strong>
                   </button>
                 ))}
-                {items.length > 3 && <span className="calendar-day__more">+{items.length - 3}</span>}
+                {items.length > 6 && <span className="calendar-day__more">+{items.length - 6}</span>}
               </div>
             </div>
           );

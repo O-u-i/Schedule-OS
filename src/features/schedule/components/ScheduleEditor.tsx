@@ -5,6 +5,7 @@ import { formatChineseDate, todayKey } from "../../../shared/dates";
 import { toErrorMessage } from "../../../shared/errors";
 import type { ProjectSchedule, ScheduleDraft, ScheduleNodeOption } from "../domain";
 import { scheduleService } from "../scheduleService";
+import type { WorkNodeStatus } from "../../worktree/types";
 
 interface ScheduleEditorProps {
   project: Project;
@@ -23,31 +24,42 @@ export function ScheduleEditor({
   onClose,
   onSaved
 }: ScheduleEditorProps) {
+  const inheritedStartNodeIds = schedule?.status !== "submitted"
+    ? suggestedStartNodeIds ?? schedule?.startNodeIds ?? []
+    : schedule?.startNodeIds ?? suggestedStartNodeIds ?? [];
   const [draft, setDraft] = useState<ScheduleDraft>({
     projectId: project.id,
     scheduledDate,
     startProgress: schedule?.startProgress ?? project.currentProgress,
     targetProgress: schedule?.targetProgress ?? project.currentProgress,
     note: schedule?.note ?? "",
-    startNodeIds: schedule?.startNodeIds ?? suggestedStartNodeIds ?? [],
+    startNodeIds: inheritedStartNodeIds,
     targetNodeIds: schedule?.targetNodeIds ?? []
   });
   const [nodes, setNodes] = useState<ScheduleNodeOption[]>([]);
-  const [actualNodeIds, setActualNodeIds] = useState<string[]>(
-    schedule?.actualNodeIds.length ? schedule.actualNodeIds : schedule?.targetNodeIds ?? []
+  const [actualNodeStatuses, setActualNodeStatuses] = useState<Record<string, WorkNodeStatus>>(
+    schedule?.actualNodeStatuses ?? {}
   );
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const canSubmit = scheduledDate <= todayKey() && schedule?.status !== "cancelled";
-  const startNodeIds = schedule?.startNodeIds ?? draft.startNodeIds ?? [];
+  const startNodeIds = draft.startNodeIds ?? [];
   const targetNodeIds = draft.targetNodeIds ?? [];
+  const actualNodeIds = nodes
+    .filter((node) => actualNodeStatuses[node.id] === "completed")
+    .map((node) => node.id);
   const startCount = new Set(startNodeIds).size;
   const targetPosition = new Set([...startNodeIds, ...targetNodeIds]).size;
   const actualPosition = new Set([...startNodeIds, ...actualNodeIds]).size;
 
   useEffect(() => {
     void scheduleService.listProjectNodes(project.id)
-      .then(setNodes)
+      .then((nextNodes) => {
+        setNodes(nextNodes);
+        setActualNodeStatuses((current) => Object.fromEntries(
+          nextNodes.map((node) => [node.id, current[node.id] ?? node.status])
+        ));
+      })
       .catch((cause) => setError(toErrorMessage(cause)));
   }, [project.id]);
 
@@ -67,6 +79,7 @@ export function ScheduleEditor({
           startProgress: draft.startProgress,
           targetProgress: draft.targetProgress,
           note: draft.note,
+          startNodeIds,
           targetNodeIds
         });
       } else {
@@ -86,7 +99,7 @@ export function ScheduleEditor({
     setBusy("actual");
     setError("");
     try {
-      await scheduleService.submitActual(schedule.id, scheduledDate, actualNodeIds);
+      await scheduleService.submitActual(schedule.id, scheduledDate, actualNodeStatuses);
       await onSaved();
       onClose();
     } catch (cause) {
@@ -120,8 +133,24 @@ export function ScheduleEditor({
         startProgress: draft.startProgress,
         targetProgress: draft.targetProgress,
         note: draft.note,
+        startNodeIds,
         targetNodeIds
       });
+      await onSaved();
+      onClose();
+    } catch (cause) {
+      setError(toErrorMessage(cause));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const resetProgress = async () => {
+    if (!window.confirm("将该项目全部工作树节点设为“未开始”，并把项目进度清零？历史安排会保留。")) return;
+    setBusy("reset");
+    setError("");
+    try {
+      await scheduleService.resetProjectProgress(project.id);
       await onSaved();
       onClose();
     } catch (cause) {
@@ -145,9 +174,9 @@ export function ScheduleEditor({
           </div>
           <b>当前 {project.currentProgress}%</b>
         </div>
-        {!schedule && (
+        {schedule?.status !== "submitted" && (
           <div className="schedule-inheritance-note">
-            起始位置自动继承上一安排日实际完成的节点集合；并行和跳序节点会按具体节点记录，不按虚假的线性序号计算。
+            起始位置取该日期之前最近一次已提交安排的完整完成节点快照；前序结果变化后会在打开或保存时重新推导。
           </div>
         )}
         <div className="node-milestone-summary">
@@ -191,27 +220,35 @@ export function ScheduleEditor({
         {schedule && (
           <section className="actual-node-submit">
             <div className="actual-node-submit__heading">
-              <div><strong>今日实际完成节点</strong><span>{canSubmit ? "可少于目标，也可勾选额外完成的并行节点。" : "到安排日期当天才能提交。"}</span></div>
+              <div><strong>今日结束时节点状态</strong><span>{canSubmit ? "这里与工作树双向同步，可设置未开始、进行中、已完成等状态。" : "到安排日期当天才能提交。"}</span></div>
               <button
                 type="button"
                 className="button button--primary"
                 disabled={!canSubmit || Boolean(busy)}
                 onClick={() => void submitActual()}
               >
-                {busy === "actual" ? "提交中…" : schedule.status === "submitted" ? "更新实际节点" : "提交实际节点"}
+                {busy === "actual" ? "提交中…" : schedule.status === "submitted" ? "更新节点状态" : "提交节点状态"}
               </button>
             </div>
             <fieldset className="node-checklist" disabled={!canSubmit}>
               {nodes.map((node) => (
-                <label key={node.id}>
-                  <input
-                    type="checkbox"
-                    checked={actualNodeIds.includes(node.id)}
-                    disabled={startNodeIds.includes(node.id)}
-                    onChange={() => toggleNode(actualNodeIds, node.id, setActualNodeIds)}
-                  />
+                <label key={node.id} className="node-status-row">
                   <span>{node.title}</span>
-                  <small>{targetNodeIds.includes(node.id) ? "今日目标" : "额外完成"}</small>
+                  <small>{targetNodeIds.includes(node.id) ? "今日目标" : "非今日目标"}</small>
+                  <select
+                    value={actualNodeStatuses[node.id] ?? node.status}
+                    onChange={(event) => setActualNodeStatuses({
+                      ...actualNodeStatuses,
+                      [node.id]: event.target.value as WorkNodeStatus
+                    })}
+                    aria-label={`${node.title}状态`}
+                  >
+                    <option value="not_started">未开始</option>
+                    <option value="in_progress">进行中</option>
+                    <option value="completed">已完成</option>
+                    <option value="blocked">阻塞</option>
+                    <option value="skipped">已跳过</option>
+                  </select>
                 </label>
               ))}
             </fieldset>
@@ -220,7 +257,15 @@ export function ScheduleEditor({
 
         {error && <div className="form-error" role="alert">{error}</div>}
         <footer className="form__actions form__actions--spread">
-          <div>
+          <div className="button-row">
+            <button
+              type="button"
+              className="button button--danger-ghost"
+              disabled={Boolean(busy)}
+              onClick={() => void resetProgress()}
+            >
+              {busy === "reset" ? "正在清零…" : "项目进度一键清零"}
+            </button>
             {schedule && schedule.status !== "cancelled" && (
               <button
                 type="button"

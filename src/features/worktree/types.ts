@@ -96,3 +96,56 @@ export interface WorkEdgeDraft {
   isRequired: boolean;
   label: string | null;
 }
+
+export interface ProjectFolder {
+  id: string;
+  name: string;
+  description: string;
+  viewportX: number;
+  viewportY: number;
+  zoom: number;
+  settings: Record<string, unknown>;
+  memberCount: number;
+  totalProgress: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FolderMemberNode {
+  folderId: string;
+  projectId: string;
+  name: string;
+  description: string;
+  status: "active" | "paused" | "completed";
+  color: string;
+  customColor: string;
+  projectType: "long_term" | "recurring";
+  currentProgress: number;
+  positionX: number;
+  positionY: number;
+  width: number;
+  height: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FolderEdge {
+  id: string;
+  folderId: string;
+  sourceProjectId: string;
+  targetProjectId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FolderTreeGraph {
+  folder: ProjectFolder;
+  nodes: FolderMemberNode[];
+  edges: FolderEdge[];
+  orderedProjectIds: string[];
+}
+
+export interface ProjectFolderCatalog {
+  folders: ProjectFolder[];
+  projectFolderIds: Record<string, string>;
+}

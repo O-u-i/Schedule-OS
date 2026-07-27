@@ -18,5 +18,6 @@ describe("autoLayout", () => {
     const positions = autoLayout(nodes, edges);
     expect(positions.size).toBe(count);
     expect(positions.get(`n${count - 1}`)!.x).toBeGreaterThan(0);
+    expect(positions.get(`n${count - 1}`)!.y).toBeGreaterThan(0);
   });
 });

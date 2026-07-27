@@ -58,6 +58,17 @@ schema v4 增加 Project `AFTER INSERT` trigger，使 Project 与默认 WorkTree
 
 schema v5 把节点删除、Undo/Redo 图恢复和自动布局批量位置更新收敛为单次写入触发器，避免连接池并发写入和跨连接事务。节点拖动使用本地乐观更新；普通保存不再显示整页 loading 或触发 Fit View。
 
+schema v8 新增扁平 `project_folders`、`project_folder_members` 与
+`project_folder_edges`。成员表以 `UNIQUE(project_id)` 保证一个项目最多属于一个
+文件夹；连线复合外键保证两端属于同一文件夹，循环检查触发器保证文件夹项目关系为
+DAG。删除文件夹只级联删除成员关系和文件夹连线，不删除 Project、ProjectSchedule
+或项目自身 WorkTree。文件夹进度由未归档成员项目实时等权计算，不落库。
+
+schema v9 为安排增加完整节点状态快照。安排提交通过单条请求原子更新
+ProjectSchedule 和 WorkNode；WorkNode 状态变化会回写最近一次已提交安排。后续计划的
+起始节点只取日期之前最近一次实际完成快照，不再把历史起始集合重复累加。进度清零也
+通过单条请求把项目节点重置为未开始，并清空未来计划的起始快照。
+
 Tauri migration runner 按版本只执行一次；重复启动不会重复建树。内嵌 SQL 会统一规范化为 LF，确保 Windows CRLF 不改变已发布 migration 的校验值。迁移前 Rust 复制数据库为 `personal-schedule-os.pre-v3.sqlite3`，且不覆盖已有安全副本。手动恢复会校验完整性和版本。
 
 旧记录没有 ID 的问题由 v1 迁移负责；项目重名不影响稳定 UUID。SQLite schema 约束拒绝无效状态、权重和跨项目节点关联。应用中途关闭时 migration 事务与版本记录负责回滚/重试。

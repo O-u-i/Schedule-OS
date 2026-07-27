@@ -34,7 +34,10 @@ export function autoLayout(
   }
   const positions = new Map<string, { x: number; y: number }>();
   for (const [level, ids] of rows) {
-    ids.forEach((id, index) => positions.set(id, { x: level * 300, y: index * 170 }));
+    ids.forEach((id, index) => positions.set(id, {
+      x: 60 + level * 230 + index * 28,
+      y: 60 + level * 110 + index * 150
+    }));
   }
   return positions;
 }
