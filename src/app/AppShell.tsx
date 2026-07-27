@@ -48,7 +48,7 @@ export function AppShell() {
         </button>
         <div className="sidebar__footer">
           <span>数据仅保存在本机</span>
-          <strong>v2.0.0-alpha.1</strong>
+          <strong>v2.0.0</strong>
         </div>
       </aside>
       <main className="main-content">
