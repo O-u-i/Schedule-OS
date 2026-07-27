@@ -27,3 +27,5 @@
 ### Fixed
 
 - 补充 Tauri SQL execute 权限，修复项目、安排和设置无法写入 SQLite 的问题
+- 使用 Pointer Events 重写项目拖放，修复 WebView2 中日期无法接收放置的问题
+- 增加拖动浮层、日期悬浮抬升、放置提示和释放脉冲动画

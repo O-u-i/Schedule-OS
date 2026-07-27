@@ -8,11 +8,13 @@ import { useAnimationsEnabled } from "../settings/useAnimationsEnabled";
 import { MonthCalendar } from "./calendar/MonthCalendar";
 import { ArrangeDateDialog } from "./components/ArrangeDateDialog";
 import { DaySchedulePanel } from "./components/DaySchedulePanel";
+import { ProjectDragOverlay } from "./components/ProjectDragOverlay";
 import { ScheduleEditor } from "./components/ScheduleEditor";
 import type { ProjectSchedule } from "./domain";
 import { scheduleService } from "./scheduleService";
 import { useScheduleWorkspace } from "./useScheduleWorkspace";
 import { toErrorMessage } from "../../shared/errors";
+import { useProjectPointerDrag } from "./useProjectPointerDrag";
 
 interface EditorState {
   project: Project;
@@ -29,6 +31,7 @@ export function SchedulePage() {
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [historyProject, setHistoryProject] = useState<Project | null>(null);
   const [actionError, setActionError] = useState("");
+  const [dropPulseDate, setDropPulseDate] = useState("");
 
   const selectedSchedules = useMemo(
     () => workspace.byDate.get(workspace.selectedDate) ?? [],
@@ -45,13 +48,17 @@ export function SchedulePage() {
     }
   };
 
-  const onProjectDrop = (projectId: string, date: string) => {
-    const project = projectsState.projects.find((item) => item.id === projectId);
-    if (project) {
-      workspace.setSelectedDate(date);
-      void openForProjectDate(project, date);
-    }
+  const onProjectDrop = (project: Project, date: string) => {
+    workspace.setSelectedDate(date);
+    setDropPulseDate(date);
+    window.setTimeout(() => setDropPulseDate(""), animationsEnabled ? 520 : 0);
+    window.setTimeout(
+      () => void openForProjectDate(project, date),
+      animationsEnabled ? 120 : 0
+    );
   };
+
+  const { dragState, startDrag } = useProjectPointerDrag(onProjectDrop);
 
   const openSchedule = (schedule: ProjectSchedule) => {
     const project = projectsState.projects.find((item) => item.id === schedule.projectId);
@@ -89,6 +96,7 @@ export function SchedulePage() {
           onEdit={setEditingProject}
           onArrange={setArrangingProject}
           onHistory={setHistoryProject}
+          onPointerDragStart={startDrag}
         />
         <div className="calendar-workspace">
           <MonthCalendar
@@ -96,8 +104,11 @@ export function SchedulePage() {
             byDate={workspace.byDate}
             selectedDate={workspace.selectedDate}
             onSelectDate={workspace.setSelectedDate}
-            onProjectDrop={onProjectDrop}
             onOpenSchedule={openSchedule}
+            dragging={dragState.active}
+            pointerOverDate={dragState.overDate}
+            dropPulseDate={dropPulseDate}
+            animated={animationsEnabled}
           />
           <DaySchedulePanel
             date={workspace.selectedDate}
@@ -141,6 +152,7 @@ export function SchedulePage() {
       {historyProject && (
         <ProjectHistory project={historyProject} onClose={() => setHistoryProject(null)} />
       )}
+      <ProjectDragOverlay state={dragState} animated={animationsEnabled} />
     </div>
   );
 }

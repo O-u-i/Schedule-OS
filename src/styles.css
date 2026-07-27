@@ -87,8 +87,11 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .project-card {
   position: relative; padding: 13px; border: 1px solid var(--line); border-left: 3px solid var(--project-color);
   border-radius: 12px; background: #fff; box-shadow: 0 4px 16px #2737550a; cursor: grab;
+  touch-action: none; user-select: none; transition: transform .16s ease, box-shadow .16s ease, opacity .16s ease;
 }
+.project-card:hover { transform: translateY(-1px); box-shadow: 0 8px 22px #27375514; }
 .project-card:active { cursor: grabbing; }
+.is-project-dragging, .is-project-dragging * { cursor: grabbing !important; }
 .project-card--ocean { --project-color: var(--ocean); }
 .project-card--violet { --project-color: var(--violet); }
 .project-card--emerald { --project-color: var(--emerald); }
@@ -96,6 +99,8 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .project-card--coral { --project-color: var(--coral); }
 .project-card--slate { --project-color: var(--slate); }
 .project-card__top { display: flex; justify-content: space-between; align-items: center; }
+.project-card__drag-cue { display: flex; align-items: center; gap: 7px; color: #9aa3b2; }
+.drag-grip { font-size: 15px; line-height: 1; letter-spacing: -3px; }
 .project-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--project-color); box-shadow: 0 0 0 4px color-mix(in srgb, var(--project-color) 14%, transparent); }
 .project-dot--ocean { --project-color: var(--ocean); }
 .project-dot--violet { --project-color: var(--violet); }
@@ -126,7 +131,21 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .calendar-day:nth-last-child(-n + 7) { border-bottom: 0; }
 .calendar-day.is-outside { background: #fafbfc; color: #a8afba; }
 .calendar-day.is-selected { background: #f7f9ff; box-shadow: inset 0 0 0 2px #6e7ee5; }
-.calendar-day.is-drag-over { background: #eef2ff; box-shadow: inset 0 0 0 2px var(--accent); }
+.calendar-day.is-drop-target { background: #f8f9ff; box-shadow: inset 0 0 0 1px #aab5ef; }
+.calendar-day.is-drag-over {
+  position: relative; z-index: 3; background: #e9edff;
+  box-shadow: 0 12px 26px #304bb12e, inset 0 0 0 2px var(--accent);
+}
+.calendar-day.is-drag-over::after {
+  content: "释放以安排"; position: absolute; left: 50%; bottom: 7px; z-index: 4;
+  translate: -50% 0; padding: 3px 7px; border-radius: 20px;
+  background: var(--accent); color: #fff; font-size: 8px; font-weight: 750;
+  white-space: nowrap; box-shadow: 0 5px 14px #304bb138;
+}
+.calendar.is-drag-animated .calendar-day.is-drop-target { transition: transform .16s ease, background .16s ease, box-shadow .16s ease; }
+.calendar.is-drag-animated .calendar-day.is-drag-over { transform: translateY(-4px) scale(1.025); }
+.calendar.is-drag-animated .calendar-day.is-drag-over::after { animation: drag-hint-in .18s ease-out both; }
+.calendar.is-drag-animated .calendar-day.is-drop-pulse { animation: schedule-drop-pulse .48s ease-out; }
 .calendar-day__number {
   width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent;
   color: inherit; font-size: 11px; font-weight: 700;
@@ -174,6 +193,43 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .progress__track { height: 5px; overflow: hidden; border-radius: 10px; background: #edf0f4; }
 .progress__track span { display: block; height: 100%; border-radius: inherit; background: var(--project-color, var(--accent)); }
 .progress.is-animated .progress__track span { transition: width .45s cubic-bezier(.2,.8,.2,1); }
+
+.project-drag-overlay {
+  --project-color: var(--slate); position: fixed; top: 0; left: 0; z-index: 100;
+  width: 220px; display: grid; grid-template-columns: 11px 1fr auto; gap: 9px; align-items: center;
+  padding: 11px 12px; border: 1px solid color-mix(in srgb, var(--project-color) 45%, #fff);
+  border-left: 4px solid var(--project-color); border-radius: 12px;
+  background: #fffffff2; color: var(--ink); pointer-events: none;
+  box-shadow: 0 18px 45px #17203338; backdrop-filter: blur(8px);
+}
+.project-drag-overlay--ocean { --project-color: var(--ocean); }
+.project-drag-overlay--violet { --project-color: var(--violet); }
+.project-drag-overlay--emerald { --project-color: var(--emerald); }
+.project-drag-overlay--amber { --project-color: var(--amber); }
+.project-drag-overlay--coral { --project-color: var(--coral); }
+.project-drag-overlay--slate { --project-color: var(--slate); }
+.project-drag-overlay div { min-width: 0; display: grid; gap: 2px; }
+.project-drag-overlay strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.project-drag-overlay span { color: var(--muted); font-size: 9px; }
+.project-drag-overlay b { color: var(--project-color); font-size: 11px; }
+.project-drag-overlay.is-animated { animation: drag-overlay-in .14s ease-out both; transition: scale .14s ease, filter .14s ease; }
+.project-drag-overlay.is-over-date { scale: 1.045; filter: saturate(1.08); }
+
+@keyframes drag-overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes drag-hint-in {
+  from { opacity: 0; translate: -50% 5px; }
+  to { opacity: 1; translate: -50% 0; }
+}
+
+@keyframes schedule-drop-pulse {
+  0% { box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 0 #526cdf55; }
+  55% { transform: scale(1.025); box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 11px #526cdf00; }
+  100% { transform: scale(1); }
+}
 
 .button {
   min-height: 34px; padding: 7px 13px; border: 1px solid transparent; border-radius: 9px;

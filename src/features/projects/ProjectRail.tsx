@@ -1,5 +1,6 @@
 import type { Project } from "./domain";
 import { ProjectCard } from "./ProjectCard";
+import type { PointerEvent } from "react";
 
 interface ProjectRailProps {
   projects: Project[];
@@ -9,6 +10,7 @@ interface ProjectRailProps {
   onEdit: (project: Project) => void;
   onArrange: (project: Project) => void;
   onHistory: (project: Project) => void;
+  onPointerDragStart: (project: Project, event: PointerEvent<HTMLElement>) => void;
 }
 
 export function ProjectRail({
@@ -18,7 +20,8 @@ export function ProjectRail({
   onCreate,
   onEdit,
   onArrange,
-  onHistory
+  onHistory,
+  onPointerDragStart
 }: ProjectRailProps) {
   return (
     <aside className="project-rail" aria-label="长期项目">
@@ -48,6 +51,7 @@ export function ProjectRail({
             onEdit={() => onEdit(project)}
             onArrange={() => onArrange(project)}
             onHistory={() => onHistory(project)}
+            onPointerDragStart={(event) => onPointerDragStart(project, event)}
           />
         ))}
       </div>

@@ -1,5 +1,6 @@
 import { formatChineseDate, formatDateTime } from "../../shared/dates";
 import { ProgressBar } from "../../shared/components/ProgressBar";
+import type { PointerEvent } from "react";
 import type { Project } from "./domain";
 
 interface ProjectCardProps {
@@ -8,29 +9,27 @@ interface ProjectCardProps {
   onEdit: () => void;
   onArrange: () => void;
   onHistory: () => void;
+  onPointerDragStart: (event: PointerEvent<HTMLElement>) => void;
 }
-
-export const PROJECT_DRAG_TYPE = "application/x-personal-schedule-project";
 
 export function ProjectCard({
   project,
   animationsEnabled,
   onEdit,
   onArrange,
-  onHistory
+  onHistory,
+  onPointerDragStart
 }: ProjectCardProps) {
   return (
     <article
       className={`project-card project-card--${project.color}`}
-      draggable
-      onDragStart={(event) => {
-        event.dataTransfer.effectAllowed = "copy";
-        event.dataTransfer.setData(PROJECT_DRAG_TYPE, project.id);
-        event.dataTransfer.setData("text/plain", project.id);
-      }}
+      onPointerDown={onPointerDragStart}
     >
       <div className="project-card__top">
-        <span className={`project-dot project-dot--${project.color}`} />
+        <div className="project-card__drag-cue" aria-hidden="true">
+          <span className={`project-dot project-dot--${project.color}`} />
+          <span className="drag-grip">⠿</span>
+        </div>
         <button className="text-button" onClick={onEdit} aria-label={`编辑${project.name}`}>
           编辑
         </button>
