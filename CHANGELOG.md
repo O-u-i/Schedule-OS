@@ -23,3 +23,7 @@
 
 - 今日、周视图和独立项目页
 - Task UI、业务 service 和 repository
+
+### Fixed
+
+- 补充 Tauri SQL execute 权限，修复项目、安排和设置无法写入 SQLite 的问题
