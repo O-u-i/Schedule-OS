@@ -1,5 +1,6 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use tauri::{
@@ -9,6 +10,7 @@ use tauri::{
 };
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_sql::{Migration, MigrationKind};
+use rusqlite::{Connection, OpenFlags};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -24,6 +26,110 @@ const PACKAGE_UI_STATE_FILE: &str = "ui-state.json";
 const PACKAGE_README_FILE: &str = "README.txt";
 const PACKAGE_FORMAT: &str = "personal-schedule-os-data-package";
 const PACKAGE_SCHEMA_VERSION: u64 = 9;
+
+fn validate_restore_database(path: &Path) -> Result<u64, String> {
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| format!("无法以只读方式打开暂存数据库：{error}"))?;
+    let integrity: String = connection
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|error| format!("无法执行 SQLite 完整性检查：{error}"))?;
+    if integrity != "ok" {
+        return Err(format!("备份未通过 SQLite 完整性检查：{integrity}"));
+    }
+    let version: u64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|error| format!("无法读取数据库 schema 版本：{error}"))?;
+    if !(1..=PACKAGE_SCHEMA_VERSION).contains(&version) {
+        return Err(if version > PACKAGE_SCHEMA_VERSION {
+            format!("备份 schema v{version} 高于当前支持的 v{PACKAGE_SCHEMA_VERSION}")
+        } else {
+            "该文件不是受支持的 Personal Schedule OS 备份。".into()
+        });
+    }
+    let has_projects: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='projects')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| format!("无法检查 projects 数据表：{error}"))?;
+    let has_schedules: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_schedules')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| format!("无法检查 project_schedules 数据表：{error}"))?;
+    if !has_projects || (version >= 2 && !has_schedules) {
+        return Err("备份缺少必要的数据表。".into());
+    }
+    Ok(version)
+}
+
+fn sqlite_sidecar_path(database: &Path, suffix: &str) -> PathBuf {
+    let mut value = OsString::from(database.as_os_str());
+    value.push(suffix);
+    PathBuf::from(value)
+}
+
+fn remove_sqlite_sidecars(database: &Path) -> Result<(), String> {
+    for sidecar in [
+        sqlite_sidecar_path(database, "-wal"),
+        sqlite_sidecar_path(database, "-shm"),
+    ] {
+        if sidecar.exists() {
+            fs::remove_file(&sidecar)
+                .map_err(|error| format!("无法清理 SQLite 旁路文件 {}：{error}", sidecar.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn ensure_database_writable(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let mut permissions = fs::metadata(path)
+            .map_err(|error| format!("无法读取恢复数据库权限：{error}"))?
+            .permissions();
+        if permissions.readonly() {
+            permissions.set_readonly(false);
+            fs::set_permissions(path, permissions)
+                .map_err(|error| format!("无法移除恢复数据库的只读属性：{error}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn probe_database_writable(path: &Path) -> Result<(), String> {
+    let connection = Connection::open(path)
+        .map_err(|error| format!("无法打开恢复后的数据库：{error}"))?;
+    connection
+        .busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(|error| format!("无法设置数据库写入等待：{error}"))?;
+    let _: String = connection
+        .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
+        .map_err(|error| format!("无法启用 SQLite WAL：{error}"))?;
+    connection
+        .execute_batch("BEGIN IMMEDIATE; ROLLBACK;")
+        .map_err(|error| format!("恢复数据库写入探测失败：{error}"))?;
+    Ok(())
+}
+
+fn rollback_database(database: &Path, safety_copy: &Path) -> Result<(), String> {
+    remove_sqlite_sidecars(database)?;
+    if database.exists() {
+        fs::remove_file(database).map_err(|error| format!("移除失败的恢复数据库时出错：{error}"))?;
+    }
+    if safety_copy.is_file() {
+        fs::copy(safety_copy, database)
+            .map_err(|error| format!("自动回滚原数据库失败：{error}"))?;
+        ensure_database_writable(database)?;
+    }
+    Ok(())
+}
 
 fn normalized_migration_sql(sql: &'static str) -> &'static str {
     if sql.contains("\r\n") {
@@ -289,8 +395,14 @@ fn stage_restore(app: AppHandle, source_path: String) -> Result<(), String> {
     if staged.exists() {
         fs::remove_file(&staged).map_err(|error| format!("清理旧暂存文件失败：{error}"))?;
     }
-    fs::copy(source, staged).map_err(|error| format!("暂存备份失败：{error}"))?;
-    Ok(())
+    fs::copy(source, &staged).map_err(|error| format!("暂存备份失败：{error}"))?;
+    match validate_restore_database(&staged) {
+        Ok(_) => Ok(()),
+        Err(error) => {
+            let _ = fs::remove_file(staged);
+            Err(error)
+        }
+    }
 }
 
 #[tauri::command]
@@ -304,7 +416,9 @@ fn stage_restore_package(app: AppHandle, source_path: String) -> Result<String, 
     if staged.exists() {
         fs::remove_file(&staged).map_err(|error| format!("清理旧暂存文件失败：{error}"))?;
     }
-    match extract_data_package(&source, &staged) {
+    match extract_data_package(&source, &staged)
+        .and_then(|ui_state| validate_restore_database(&staged).map(|_| ui_state))
+    {
         Ok(ui_state) => Ok(ui_state),
         Err(error) => {
             let _ = fs::remove_file(staged);
@@ -328,14 +442,28 @@ fn apply_staged_restore(app: AppHandle) -> Result<(), String> {
     if !staged.is_file() {
         return Err("没有通过校验的暂存备份。".into());
     }
-    let database = app_data_file(&app, DATABASE_FILE)?;
-    let safety_copy = app_data_file(&app, PRE_RESTORE_FILE)?;
-    if database.exists() {
-        fs::copy(&database, safety_copy)
+      let database = app_data_file(&app, DATABASE_FILE)?;
+      let safety_copy = app_data_file(&app, PRE_RESTORE_FILE)?;
+      if database.exists() {
+          ensure_database_writable(&database)?;
+          fs::copy(&database, &safety_copy)
             .map_err(|error| format!("创建恢复前安全副本失败：{error}"))?;
     }
-    fs::copy(&staged, &database).map_err(|error| format!("替换数据库失败：{error}"))?;
-    fs::remove_file(staged).map_err(|error| format!("清理暂存备份失败：{error}"))?;
+    remove_sqlite_sidecars(&database)?;
+    if database.exists() {
+        fs::remove_file(&database).map_err(|error| format!("移除旧数据库失败：{error}"))?;
+    }
+    if let Err(error) = fs::rename(&staged, &database) {
+        rollback_database(&database, &safety_copy)?;
+        return Err(format!("原子替换数据库失败：{error}；已自动恢复原数据库。"));
+    }
+    let verification = ensure_database_writable(&database)
+        .and_then(|_| validate_restore_database(&database).map(|_| ()))
+        .and_then(|_| probe_database_writable(&database));
+    if let Err(error) = verification {
+        rollback_database(&database, &safety_copy)?;
+        return Err(format!("{error}；已自动恢复原数据库。"));
+    }
     Ok(())
 }
 
@@ -506,8 +634,9 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        ensure_sqlite_extension, ensure_zip_extension, extract_data_package,
-        normalized_migration_sql, write_data_package,
+        ensure_database_writable, ensure_sqlite_extension, ensure_zip_extension,
+        extract_data_package, normalized_migration_sql, probe_database_writable,
+        remove_sqlite_sidecars, validate_restore_database, write_data_package,
     };
     use rusqlite::{params, Connection};
     use std::fs;
@@ -566,6 +695,32 @@ mod tests {
         fs::remove_file(database).expect("remove source");
         fs::remove_file(package).expect("remove package");
         fs::remove_file(staged).expect("remove staged");
+    }
+
+      #[cfg(windows)]
+      #[test]
+      fn restored_database_is_made_writable_and_accepts_a_write_transaction() {
+        let database = unique_temp_file("restore.sqlite3");
+        {
+            let connection = Connection::open(&database).expect("create restore database");
+            connection
+                .execute_batch(
+                    "CREATE TABLE projects (id TEXT PRIMARY KEY);
+                     CREATE TABLE project_schedules (id TEXT PRIMARY KEY);
+                     PRAGMA user_version = 9;",
+                )
+                .expect("create required schema");
+        }
+        let mut permissions = fs::metadata(&database).expect("metadata").permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&database, permissions).expect("make readonly");
+
+        ensure_database_writable(&database).expect("make writable");
+        assert_eq!(validate_restore_database(&database).expect("validate"), 9);
+        probe_database_writable(&database).expect("write probe");
+
+        remove_sqlite_sidecars(&database).expect("remove sidecars");
+        fs::remove_file(database).expect("remove database");
     }
 
     #[test]

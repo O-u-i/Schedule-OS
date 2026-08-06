@@ -1,26 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
-import Database from "@tauri-apps/plugin-sql";
-import {
-  closeDatabase,
-  getDatabase,
-  RESTORE_DATABASE_URL,
-  SUPPORTED_SCHEMA_VERSION
-} from "../database/client";
+import { closeDatabase, getDatabase } from "../database/client";
 import { AppError } from "../../shared/errors";
-
-interface IntegrityRow {
-  integrity_check: string;
-}
-
-interface VersionRow {
-  user_version: number;
-}
-
-interface TableRow {
-  name: string;
-}
 
 function backupFilename(): string {
   const value = new Date();
@@ -72,6 +54,16 @@ function restoreUiState(value: string): void {
   }
 }
 
+function restoreErrorDetail(error: unknown): string {
+  if (typeof error === "string" && error.trim()) return error;
+  if (error instanceof Error && error.message.trim()) return error.message;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return "未知错误";
+  }
+}
+
 export const backupService = {
   async createDataPackage(): Promise<boolean> {
     const destination = await save({
@@ -112,51 +104,40 @@ export const backupService = {
   },
 
   async validateAndRestore(sourcePath: string): Promise<void> {
-    let stagedDatabase: Database | null = null;
     let uiStateJson = "{}";
+    let stage = "读取并校验数据包";
+    let replaced = false;
     try {
       if (sourcePath.toLowerCase().endsWith(".zip")) {
         uiStateJson = await invoke<string>("stage_restore_package", { sourcePath });
       } else {
         await invoke("stage_restore", { sourcePath });
       }
-      stagedDatabase = await Database.load(RESTORE_DATABASE_URL);
-      const [integrity, versions, tables] = await Promise.all([
-        stagedDatabase.select<IntegrityRow[]>("PRAGMA integrity_check"),
-        stagedDatabase.select<VersionRow[]>("PRAGMA user_version"),
-        stagedDatabase.select<TableRow[]>(
-          "SELECT name FROM sqlite_master WHERE type = 'table'"
-        )
-      ]);
-      if (integrity[0]?.integrity_check !== "ok") {
-        throw new AppError("备份文件未通过 SQLite 完整性检查。");
-      }
-      const version = Number(versions[0]?.user_version ?? 0);
-      if (version < 1 || version > SUPPORTED_SCHEMA_VERSION) {
-        throw new AppError(
-          version > SUPPORTED_SCHEMA_VERSION
-            ? "该备份来自更高版本的应用，当前版本无法恢复。"
-            : "该文件不是受支持的 Personal Schedule OS 备份。"
-        );
-      }
-      const names = new Set(tables.map((table) => table.name));
-      if (!names.has("projects") || (version >= 2 && !names.has("project_schedules"))) {
-        throw new AppError("备份缺少必要的数据表。");
-      }
-      await stagedDatabase.close();
-      stagedDatabase = null;
+      stage = "关闭当前数据库";
       const currentDatabase = await getDatabase();
-      await currentDatabase.execute("PRAGMA wal_checkpoint(TRUNCATE)");
-      await closeDatabase();
+        // A database restored on another computer may already be read-only or
+        // have unusable WAL state. A failed checkpoint must not prevent the
+        // user from replacing it with the selected backup.
+        await currentDatabase.execute("PRAGMA wal_checkpoint(TRUNCATE)").catch(() => undefined);
+        await closeDatabase();
+      stage = "替换并验证数据库";
       await invoke("apply_staged_restore");
+      replaced = true;
+      stage = "恢复界面状态";
       restoreUiState(uiStateJson);
+      stage = "重新启动应用";
       await relaunch();
     } catch (error) {
-      if (stagedDatabase) await stagedDatabase.close();
-      await invoke("discard_staged_restore").catch(() => undefined);
+      if (!replaced) await invoke("discard_staged_restore").catch(() => undefined);
       await getDatabase().catch(() => undefined);
       if (error instanceof AppError) throw error;
-      throw new AppError("恢复备份失败，当前数据库未被替换。", error);
+      const detail = restoreErrorDetail(error);
+      throw new AppError(
+        replaced
+          ? `数据库已经恢复，但${stage}失败：${detail}。请完全退出应用后重新打开。`
+          : `恢复失败（${stage}）：${detail}。当前数据库未被替换。`,
+        error
+      );
     }
   }
 };
