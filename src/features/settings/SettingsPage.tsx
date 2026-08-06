@@ -39,11 +39,25 @@ export function SettingsPage() {
     try {
       const source = await backupService.chooseRestoreFile();
       if (!source) return;
-      if (!window.confirm("恢复会替换当前项目和安排。应用会先创建安全副本，然后重新启动。确定继续吗？")) return;
+      if (!window.confirm("恢复会替换当前项目、安排、文件夹和工作树。应用会先创建安全副本，然后重新启动。确定继续吗？")) return;
       setBusy("restore");
       await backupService.validateAndRestore(source);
     } catch (cause) {
       setError(toErrorMessage(cause));
+      setBusy("");
+    }
+  };
+
+  const exportData = async () => {
+    setBusy("export");
+    setError("");
+    setMessage("");
+    try {
+      const created = await backupService.createDataPackage();
+      if (created) setMessage("数据压缩包已安全导出。");
+    } catch (cause) {
+      setError(toErrorMessage(cause));
+    } finally {
       setBusy("");
     }
   };
@@ -120,28 +134,19 @@ export function SettingsPage() {
 
       <section className="settings-card settings-card--stack">
         <div>
-          <h2>数据备份与恢复</h2>
-          <p>备份包含项目、安排、进度历史和设置。恢复前会检查 SQLite 完整性与 schema 版本。</p>
+          <h2>数据迁移与恢复</h2>
+          <p>导出的 ZIP 数据包包含项目、安排、进度历史、文件夹、节点、连线、画布位置和界面折叠状态。包内文件均在同一级目录，可直接带到另一台电脑恢复。</p>
         </div>
         <div className="settings-actions">
           <button
             className="button button--primary"
             disabled={Boolean(busy)}
-            onClick={() =>
-              void run(
-                "backup",
-                async () => {
-                  const created = await backupService.createBackup();
-                  if (!created) throw new Error("已取消备份");
-                },
-                "备份已安全保存。"
-              )
-            }
+            onClick={() => void exportData()}
           >
-            {busy === "backup" ? "正在备份…" : "创建备份"}
+            {busy === "export" ? "正在导出…" : "导出数据压缩包"}
           </button>
           <button className="button button--ghost" disabled={Boolean(busy)} onClick={() => void restore()}>
-            {busy === "restore" ? "正在校验并恢复…" : "从备份恢复"}
+            {busy === "restore" ? "正在校验并恢复…" : "从数据包恢复"}
           </button>
         </div>
       </section>

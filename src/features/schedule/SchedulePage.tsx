@@ -15,6 +15,7 @@ import { scheduleService } from "./scheduleService";
 import { useScheduleWorkspace } from "./useScheduleWorkspace";
 import { toErrorMessage } from "../../shared/errors";
 import { useProjectPointerDrag } from "./useProjectPointerDrag";
+import { useProjectFolders } from "../worktree/useProjectFolders";
 
 interface EditorState {
   project: Project;
@@ -27,6 +28,7 @@ export function SchedulePage() {
   const projectsState = useProjects();
   const workspace = useScheduleWorkspace();
   const animationsEnabled = useAnimationsEnabled();
+  const foldersState = useProjectFolders();
   const [editingProject, setEditingProject] = useState<Project | "new" | null>(null);
   const [arrangingProject, setArrangingProject] = useState<Project | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
@@ -110,16 +112,18 @@ export function SchedulePage() {
         </div>
       </header>
 
-      {(workspace.error || projectsState.error || actionError) && (
+      {(workspace.error || projectsState.error || foldersState.error || actionError) && (
         <div className="state-card state-card--error" role="alert">
-          {workspace.error || projectsState.error || actionError}
+          {workspace.error || projectsState.error || foldersState.error || actionError}
         </div>
       )}
 
       <div className="schedule-layout">
         <ProjectRail
           projects={projectsState.projects}
-          loading={projectsState.loading}
+          folders={foldersState.catalog}
+          folderGraphs={foldersState.graphs}
+          loading={projectsState.loading || foldersState.loading}
           animationsEnabled={animationsEnabled}
           onCreate={() => setEditingProject("new")}
           onEdit={setEditingProject}

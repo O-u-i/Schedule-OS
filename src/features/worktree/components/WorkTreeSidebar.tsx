@@ -93,25 +93,27 @@ export function WorkTreeSidebar({
 
   return (
     <aside className="worktree-sidebar" aria-label="工作树项目与文件夹">
-      <div className="worktree-sidebar__title">
-        <div>
-          <span className="eyebrow">工作树</span>
-          <h2>项目</h2>
+      <div className="worktree-sidebar__sticky-header">
+        <div className="worktree-sidebar__title">
+          <div>
+            <span className="eyebrow">工作树</span>
+            <h2>项目</h2>
+          </div>
+          <div className="worktree-sidebar__create">
+            <button className="button button--soft button--small" onClick={onCreateFolder}>＋ 文件夹</button>
+            <button className="button button--primary button--small" onClick={onCreate}>＋ 项目</button>
+          </div>
         </div>
-        <div className="worktree-sidebar__create">
-          <button className="button button--soft button--small" onClick={onCreateFolder}>＋ 文件夹</button>
-          <button className="button button--primary button--small" onClick={onCreate}>＋ 项目</button>
-        </div>
+        <label className="field">
+          <span>搜索项目</span>
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="输入项目名称"
+          />
+        </label>
       </div>
-      <label className="field">
-        <span>搜索项目</span>
-        <input
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="输入项目名称"
-        />
-      </label>
       <section className="worktree-projects">
         <h3>项目文件夹</h3>
         {loading && <span>正在读取…</span>}

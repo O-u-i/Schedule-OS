@@ -1,9 +1,14 @@
 import type { Project } from "./domain";
 import { ProjectCard } from "./ProjectCard";
-import type { PointerEvent } from "react";
+import { useEffect, useMemo, useState, type PointerEvent } from "react";
+import type { FolderTreeGraph, ProjectFolderCatalog } from "../worktree/types";
+
+const COLLAPSED_SCHEDULE_FOLDERS_KEY = "schedule-collapsed-folder-ids";
 
 interface ProjectRailProps {
   projects: Project[];
+  folders: ProjectFolderCatalog;
+  folderGraphs: Record<string, FolderTreeGraph>;
   loading: boolean;
   animationsEnabled: boolean;
   onCreate: () => void;
@@ -16,6 +21,8 @@ interface ProjectRailProps {
 
 export function ProjectRail({
   projects,
+  folders,
+  folderGraphs,
   loading,
   animationsEnabled,
   onCreate,
@@ -25,8 +32,37 @@ export function ProjectRail({
   onResetProgress,
   onPointerDragStart
 }: ProjectRailProps) {
-  const longTermProjects = projects.filter((project) => project.projectType === "long_term");
-  const recurringProjects = projects.filter((project) => project.projectType === "recurring");
+  const [query, setQuery] = useState("");
+  const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<string>>(() => {
+    try {
+      const stored: unknown = JSON.parse(
+        localStorage.getItem(COLLAPSED_SCHEDULE_FOLDERS_KEY) ?? "[]"
+      );
+      return new Set(
+        Array.isArray(stored)
+          ? stored.filter((id): id is string => typeof id === "string")
+          : []
+      );
+    } catch {
+      return new Set();
+    }
+  });
+  useEffect(() => {
+    localStorage.setItem(
+      COLLAPSED_SCHEDULE_FOLDERS_KEY,
+      JSON.stringify([...collapsedFolderIds])
+    );
+  }, [collapsedFolderIds]);
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleProjects = useMemo(
+    () => projects.filter((project) => project.name.toLowerCase().includes(normalizedQuery)),
+    [normalizedQuery, projects]
+  );
+  const visibleById = useMemo(
+    () => new Map(visibleProjects.map((project) => [project.id, project])),
+    [visibleProjects]
+  );
+  const unclassified = visibleProjects.filter((project) => !folders.projectFolderIds[project.id]);
   const renderProject = (project: Project) => (
     <ProjectCard
       key={project.id}
@@ -50,7 +86,16 @@ export function ProjectRail({
           ＋ 新建
         </button>
       </header>
-      <p className="rail-hint">拖动项目卡片到日历日期，或使用“安排到日期”。</p>
+      <label className="field project-rail__search">
+        <span>搜索项目</span>
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="输入项目名称"
+        />
+      </label>
+      <p className="rail-hint">拖动项目卡片到日历日期，文件夹与工作树保持同步。</p>
       <div className="project-rail__list">
         {loading && <div className="state-card">正在读取项目…</div>}
         {!loading && projects.length === 0 && (
@@ -59,10 +104,42 @@ export function ProjectRail({
             <span>项目会持续存在，日历里记录的是每天的阶段目标。</span>
           </div>
         )}
-        {longTermProjects.length > 0 && <h3 className="project-group-title">长期项目</h3>}
-        {longTermProjects.map(renderProject)}
-        {recurringProjects.length > 0 && <h3 className="project-group-title">周期项目 / 课程表</h3>}
-        {recurringProjects.map(renderProject)}
+        {!loading && projects.length > 0 && visibleProjects.length === 0 && (
+          <div className="empty-card"><strong>没有匹配的项目</strong><span>换个关键词试试。</span></div>
+        )}
+        {folders.folders.map((folder) => {
+          const members = (folderGraphs[folder.id]?.orderedProjectIds ?? [])
+            .map((id) => visibleById.get(id))
+            .filter((project): project is Project => Boolean(project));
+          if (normalizedQuery && members.length === 0) return null;
+          const collapsed = collapsedFolderIds.has(folder.id) && !normalizedQuery;
+          return (
+            <section className="schedule-project-folder" key={folder.id}>
+              <button
+                className="schedule-project-folder__header"
+                aria-expanded={!collapsed}
+                onClick={() => setCollapsedFolderIds((current) => {
+                  const next = new Set(current);
+                  if (next.has(folder.id)) next.delete(folder.id);
+                  else next.add(folder.id);
+                  return next;
+                })}
+              >
+                <span>{collapsed ? "▸" : "▾"} 📁 {folder.name}</span>
+                <small>{folder.memberCount} 项 · {folder.totalProgress}%</small>
+              </button>
+              {!collapsed && <div className="schedule-project-folder__projects">{members.map(renderProject)}</div>}
+            </section>
+          );
+        })}
+        {unclassified.length > 0 && (
+          <section className="schedule-project-folder schedule-project-folder--unclassified">
+            <div className="schedule-project-folder__header schedule-project-folder__header--static">
+              <span>未归类项目</span><small>{unclassified.length} 项</small>
+            </div>
+            <div className="schedule-project-folder__projects">{unclassified.map(renderProject)}</div>
+          </section>
+        )}
       </div>
     </aside>
   );

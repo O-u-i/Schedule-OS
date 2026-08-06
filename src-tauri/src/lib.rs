@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use tauri::{
@@ -8,6 +9,8 @@ use tauri::{
 };
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_sql::{Migration, MigrationKind};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 const DATABASE_FILE: &str = "personal-schedule-os.sqlite3";
 const DATABASE_URL: &str = "sqlite:personal-schedule-os.sqlite3";
@@ -15,6 +18,12 @@ const STAGED_RESTORE_FILE: &str = "restore-staging.sqlite3";
 const PRE_RESTORE_FILE: &str = "personal-schedule-os.pre-restore.sqlite3";
 const PRE_V3_MIGRATION_FILE: &str = "personal-schedule-os.pre-v3.sqlite3";
 const PRE_V9_MIGRATION_FILE: &str = "personal-schedule-os.pre-v9.sqlite3";
+const PACKAGE_DATABASE_FILE: &str = "personal-schedule-os.sqlite3";
+const PACKAGE_MANIFEST_FILE: &str = "manifest.json";
+const PACKAGE_UI_STATE_FILE: &str = "ui-state.json";
+const PACKAGE_README_FILE: &str = "README.txt";
+const PACKAGE_FORMAT: &str = "personal-schedule-os-data-package";
+const PACKAGE_SCHEMA_VERSION: u64 = 9;
 
 fn normalized_migration_sql(sql: &'static str) -> &'static str {
     if sql.contains("\r\n") {
@@ -44,6 +53,158 @@ fn ensure_sqlite_extension(path: &Path) -> Result<(), String> {
     } else {
         Err("备份文件必须使用 .sqlite3 扩展名。".into())
     }
+}
+
+fn ensure_zip_extension(path: &Path) -> Result<(), String> {
+    let valid = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case("zip"));
+    if valid {
+        Ok(())
+    } else {
+        Err("数据包必须使用 .zip 扩展名。".into())
+    }
+}
+
+fn write_data_package(
+    database: &Path,
+    destination: &Path,
+    ui_state_json: &str,
+    exported_at: &str,
+) -> Result<(), String> {
+    let ui_state: serde_json::Value = serde_json::from_str(ui_state_json)
+        .map_err(|error| format!("界面状态格式无效：{error}"))?;
+    if !ui_state.is_object() {
+        return Err("界面状态必须是 JSON 对象。".into());
+    }
+
+    let output = File::create(destination).map_err(|error| format!("无法创建数据包：{error}"))?;
+    let mut archive = ZipWriter::new(output);
+    let options = SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Deflated)
+        .unix_permissions(0o600);
+
+    archive
+        .start_file(PACKAGE_DATABASE_FILE, options)
+        .map_err(|error| format!("无法写入数据库条目：{error}"))?;
+    let mut source = File::open(database).map_err(|error| format!("无法读取数据库：{error}"))?;
+    io::copy(&mut source, &mut archive).map_err(|error| format!("压缩数据库失败：{error}"))?;
+
+    let manifest = serde_json::json!({
+        "format": PACKAGE_FORMAT,
+        "packageVersion": 1,
+        "appVersion": env!("CARGO_PKG_VERSION"),
+        "schemaVersion": PACKAGE_SCHEMA_VERSION,
+        "exportedAt": exported_at,
+        "databaseFile": PACKAGE_DATABASE_FILE
+    });
+    archive
+        .start_file(PACKAGE_MANIFEST_FILE, options)
+        .map_err(|error| format!("无法写入数据包清单：{error}"))?;
+    archive
+        .write_all(
+            serde_json::to_string_pretty(&manifest)
+                .map_err(|error| format!("无法生成数据包清单：{error}"))?
+                .as_bytes(),
+        )
+        .map_err(|error| format!("无法写入数据包清单：{error}"))?;
+
+    archive
+        .start_file(PACKAGE_UI_STATE_FILE, options)
+        .map_err(|error| format!("无法写入界面状态：{error}"))?;
+    archive
+        .write_all(
+            serde_json::to_string_pretty(&ui_state)
+                .map_err(|error| format!("无法生成界面状态：{error}"))?
+                .as_bytes(),
+        )
+        .map_err(|error| format!("无法写入界面状态：{error}"))?;
+
+    archive
+        .start_file(PACKAGE_README_FILE, options)
+        .map_err(|error| format!("无法写入数据包说明：{error}"))?;
+    archive
+        .write_all(
+            "Personal Schedule OS 数据包\r\n\r\n包内文件均位于同一级目录：\r\n- personal-schedule-os.sqlite3：全部项目、安排、文件夹、节点、连线和应用设置\r\n- ui-state.json：文件夹折叠等界面状态\r\n- manifest.json：数据包版本信息\r\n\r\n推荐恢复方式：在另一台电脑安装 Personal Schedule OS，打开“设置 > 数据迁移”，直接选择本 ZIP 数据包。无需手动复制文件到多个系统目录。\r\n如果已经解压，也可以在恢复窗口选择同目录内的 personal-schedule-os.sqlite3。\r\n"
+                .as_bytes(),
+        )
+        .map_err(|error| format!("无法写入数据包说明：{error}"))?;
+
+    archive
+        .finish()
+        .map_err(|error| format!("无法完成数据包压缩：{error}"))?;
+    Ok(())
+}
+
+fn read_archive_text(
+    archive: &mut ZipArchive<File>,
+    name: &str,
+    maximum_size: u64,
+) -> Result<String, String> {
+    let mut entry = archive
+        .by_name(name)
+        .map_err(|_| format!("数据包缺少 {name}。"))?;
+    if entry.size() > maximum_size {
+        return Err(format!("数据包中的 {name} 过大。"));
+    }
+    let mut text = String::new();
+    entry
+        .read_to_string(&mut text)
+        .map_err(|error| format!("无法读取 {name}：{error}"))?;
+    Ok(text)
+}
+
+fn extract_data_package(source: &Path, staged_database: &Path) -> Result<String, String> {
+    let input = File::open(source).map_err(|error| format!("无法打开数据包：{error}"))?;
+    let mut archive = ZipArchive::new(input).map_err(|error| format!("数据包不是有效 ZIP：{error}"))?;
+
+    let manifest_text = read_archive_text(&mut archive, PACKAGE_MANIFEST_FILE, 1024 * 1024)?;
+    let manifest: serde_json::Value = serde_json::from_str(&manifest_text)
+        .map_err(|error| format!("数据包清单格式无效：{error}"))?;
+    if manifest.get("format").and_then(|value| value.as_str()) != Some(PACKAGE_FORMAT) {
+        return Err("该 ZIP 不是 Personal Schedule OS 数据包。".into());
+    }
+    if manifest.get("packageVersion").and_then(|value| value.as_u64()) != Some(1) {
+        return Err("当前应用不支持该数据包版本。".into());
+    }
+
+    {
+        let mut database_entry = archive
+            .by_name(PACKAGE_DATABASE_FILE)
+            .map_err(|_| "数据包缺少数据库文件。".to_string())?;
+        if database_entry.is_dir() {
+            return Err("数据包中的数据库条目无效。".into());
+        }
+        let mut staged = File::create(staged_database)
+            .map_err(|error| format!("无法创建恢复暂存文件：{error}"))?;
+        io::copy(&mut database_entry, &mut staged)
+            .map_err(|error| format!("无法解压数据库：{error}"))?;
+        staged
+            .flush()
+            .map_err(|error| format!("无法保存恢复暂存文件：{error}"))?;
+    }
+
+    let ui_state = match archive.by_name(PACKAGE_UI_STATE_FILE) {
+        Ok(mut entry) => {
+            if entry.size() > 1024 * 1024 {
+                return Err("数据包中的界面状态过大。".into());
+            }
+            let mut text = String::new();
+            entry
+                .read_to_string(&mut text)
+                .map_err(|error| format!("无法读取界面状态：{error}"))?;
+            let value: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|error| format!("界面状态格式无效：{error}"))?;
+            if !value.is_object() {
+                return Err("界面状态必须是 JSON 对象。".into());
+            }
+            text
+        }
+        Err(zip::result::ZipError::FileNotFound) => "{}".into(),
+        Err(error) => return Err(format!("无法读取界面状态：{error}")),
+    };
+    Ok(ui_state)
 }
 
 fn backup_before_v3_migration(app: &AppHandle) -> Result<(), String> {
@@ -98,6 +259,26 @@ fn backup_database(app: AppHandle, destination_path: String) -> Result<(), Strin
 }
 
 #[tauri::command]
+fn export_data_package(
+    app: AppHandle,
+    destination_path: String,
+    ui_state_json: String,
+    exported_at: String,
+) -> Result<(), String> {
+    let destination = PathBuf::from(destination_path);
+    ensure_zip_extension(&destination)?;
+    let source = app_data_file(&app, DATABASE_FILE)?;
+    if !source.is_file() {
+        return Err("尚未找到可导出的数据库。".into());
+    }
+    if let Err(error) = write_data_package(&source, &destination, &ui_state_json, &exported_at) {
+        let _ = fs::remove_file(&destination);
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn stage_restore(app: AppHandle, source_path: String) -> Result<(), String> {
     let source = PathBuf::from(source_path);
     ensure_sqlite_extension(&source)?;
@@ -110,6 +291,26 @@ fn stage_restore(app: AppHandle, source_path: String) -> Result<(), String> {
     }
     fs::copy(source, staged).map_err(|error| format!("暂存备份失败：{error}"))?;
     Ok(())
+}
+
+#[tauri::command]
+fn stage_restore_package(app: AppHandle, source_path: String) -> Result<String, String> {
+    let source = PathBuf::from(source_path);
+    ensure_zip_extension(&source)?;
+    if !source.is_file() {
+        return Err("所选数据包不存在。".into());
+    }
+    let staged = app_data_file(&app, STAGED_RESTORE_FILE)?;
+    if staged.exists() {
+        fs::remove_file(&staged).map_err(|error| format!("清理旧暂存文件失败：{error}"))?;
+    }
+    match extract_data_package(&source, &staged) {
+        Ok(ui_state) => Ok(ui_state),
+        Err(error) => {
+            let _ = fs::remove_file(staged);
+            Err(error)
+        }
+    }
 }
 
 #[tauri::command]
@@ -273,7 +474,9 @@ pub fn run() {
             show_main_window,
             show_widget_window,
             backup_database,
+            export_data_package,
             stage_restore,
+            stage_restore_package,
             discard_staged_restore,
             apply_staged_restore
         ])
@@ -302,9 +505,25 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{ensure_sqlite_extension, normalized_migration_sql};
+    use super::{
+        ensure_sqlite_extension, ensure_zip_extension, extract_data_package,
+        normalized_migration_sql, write_data_package,
+    };
     use rusqlite::{params, Connection};
-    use std::path::Path;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_temp_file(suffix: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "personal-schedule-os-{}-{nonce}.{suffix}",
+            std::process::id()
+        ))
+    }
 
     #[test]
     fn accepts_sqlite3_backup_extension_case_insensitively() {
@@ -316,6 +535,37 @@ mod tests {
     fn rejects_other_backup_extensions() {
         assert!(ensure_sqlite_extension(Path::new("backup.db")).is_err());
         assert!(ensure_sqlite_extension(Path::new("backup")).is_err());
+    }
+
+    #[test]
+    fn accepts_only_zip_data_packages() {
+        assert!(ensure_zip_extension(Path::new("backup.zip")).is_ok());
+        assert!(ensure_zip_extension(Path::new("backup.ZIP")).is_ok());
+        assert!(ensure_zip_extension(Path::new("backup.sqlite3")).is_err());
+    }
+
+    #[test]
+    fn data_package_round_trip_keeps_database_and_ui_state() {
+        let database = unique_temp_file("sqlite3");
+        let package = unique_temp_file("zip");
+        let staged = unique_temp_file("staged.sqlite3");
+        fs::write(&database, b"database-content").expect("write source database");
+
+        write_data_package(
+            &database,
+            &package,
+            r#"{"schedule-collapsed-folder-ids":["folder-a"]}"#,
+            "2026-08-06T00:00:00.000Z",
+        )
+        .expect("write package");
+        let ui_state = extract_data_package(&package, &staged).expect("extract package");
+
+        assert_eq!(fs::read(&staged).expect("read staged"), b"database-content");
+        assert!(ui_state.contains("folder-a"));
+
+        fs::remove_file(database).expect("remove source");
+        fs::remove_file(package).expect("remove package");
+        fs::remove_file(staged).expect("remove staged");
     }
 
     #[test]
