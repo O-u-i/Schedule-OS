@@ -3,6 +3,15 @@ import type { WorkNodeStatus } from "../worktree/types";
 
 export const SCHEDULE_STATUSES = ["planned", "submitted", "cancelled"] as const;
 export type ScheduleStatus = (typeof SCHEDULE_STATUSES)[number];
+export type CheckInResult = "completed" | "missed";
+
+export interface ScheduleCheckInItem {
+  id: string;
+  nodeId: string | null;
+  nodeTitle: string;
+  result: CheckInResult | null;
+  recordedAt: string | null;
+}
 
 export interface ProjectSchedule {
   id: string;
@@ -10,6 +19,7 @@ export interface ProjectSchedule {
   projectName: string;
   projectColor: string;
   projectType: "long_term" | "recurring";
+  recurrenceTrackingMode: "node" | "checkin";
   projectCurrentProgress: number;
   workNodeId: string | null;
   workNodeTitle: string | null;
@@ -25,12 +35,14 @@ export interface ProjectSchedule {
   targetNodeIds: string[];
   actualNodeIds: string[];
   actualNodeStatuses: Record<string, WorkNodeStatus>;
+  checkInItems: ScheduleCheckInItem[];
   createdAt: string;
   updatedAt: string;
 }
 
 export interface ScheduleDraft {
   projectId: string;
+  recurrenceTrackingMode?: "node" | "checkin";
   scheduledDate: string;
   startProgress: number;
   targetProgress: number;

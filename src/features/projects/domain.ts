@@ -43,6 +43,7 @@ export const PROJECT_COLOR_PRESETS: readonly ProjectColorPreset[] = [
 ] as const;
 export type ProjectType = "long_term" | "recurring";
 export type RecurrenceKind = "weekly" | "monthly" | "interval";
+export type RecurrenceTrackingMode = "node" | "checkin";
 
 export interface Project {
   id: string;
@@ -61,6 +62,7 @@ export interface Project {
   recurrenceStartDate: string | null;
   recurrenceEndDate: string | null;
   recurrenceCount: number | null;
+  recurrenceTrackingMode: RecurrenceTrackingMode;
   scheduledDays: number;
   submittedDays: number;
   averageActualIncrease: number | null;
@@ -84,6 +86,7 @@ export interface ProjectDraft {
   recurrenceStartDate: string | null;
   recurrenceEndDate: string | null;
   recurrenceCount: number | null;
+  recurrenceTrackingMode: RecurrenceTrackingMode;
 }
 
 export interface ProjectProgressSettings {
@@ -130,6 +133,16 @@ export function normalizeProjectDraft(draft: ProjectDraft): ProjectDraft {
     ) {
       throw new AppError("周期数值超出允许范围。");
     }
+    if (!["node", "checkin"].includes(draft.recurrenceTrackingMode)) {
+      throw new AppError("周期项目安排模式无效。");
+    }
   }
-  return { ...draft, name, description: draft.description.trim() };
+  return {
+    ...draft,
+    name,
+    description: draft.description.trim(),
+    recurrenceTrackingMode: draft.projectType === "recurring"
+      ? draft.recurrenceTrackingMode
+      : "node"
+  };
 }

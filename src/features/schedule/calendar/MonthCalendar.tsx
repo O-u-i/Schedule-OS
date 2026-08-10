@@ -74,7 +74,9 @@ export function MonthCalendar({
                     key={schedule.id}
                     className={`schedule-chip schedule-chip--${schedule.projectColor}`}
                     style={{ "--chip": schedule.projectColor } as CSSProperties}
-                    title={`${schedule.projectName}：今日目标 ${schedule.targetNodeIds.length} 个节点`}
+                    title={schedule.recurrenceTrackingMode === "checkin"
+                      ? `${schedule.projectName}：周期打卡 ${schedule.checkInItems.length} 项`
+                      : `${schedule.projectName}：今日目标 ${schedule.targetNodeIds.length} 个节点`}
                     onClick={(event) => {
                       event.stopPropagation();
                       onOpenSchedule(schedule);

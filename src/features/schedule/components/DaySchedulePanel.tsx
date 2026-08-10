@@ -35,13 +35,16 @@ export function DaySchedulePanel({ date, schedules, onOpen }: DaySchedulePanelPr
               <span className={`project-dot project-dot--${schedule.projectColor}`} />
               <div>
                 <strong>{schedule.isRecurring ? "↻ " : ""}{schedule.projectName}</strong>
-                <span>
-                  起始 {schedule.startNodeIds.length} · 目标位置 {new Set([...schedule.startNodeIds, ...schedule.targetNodeIds]).size} 节点
+                <span>{schedule.recurrenceTrackingMode === "checkin"
+                  ? `打卡 ${schedule.checkInItems.filter((item) => item.result === "completed").length} / ${schedule.checkInItems.length} 项`
+                  : `起始 ${schedule.startNodeIds.length} · 目标位置 ${new Set([...schedule.startNodeIds, ...schedule.targetNodeIds]).size} 节点`}
                 </span>
                 {schedule.note && <small>{schedule.note}</small>}
               </div>
               <b>
-                {schedule.status === "submitted"
+                {schedule.recurrenceTrackingMode === "checkin"
+                  ? schedule.status === "submitted" ? "已记录" : "待打卡"
+                  : schedule.status === "submitted"
                   ? `实际 ${new Set([...schedule.startNodeIds, ...schedule.actualNodeIds]).size} 节点`
                   : "待提交"}
               </b>

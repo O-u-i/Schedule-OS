@@ -5,6 +5,7 @@ import { AppError } from "../../shared/errors";
 import {
   canSubmitActual,
   normalizeScheduleDraft,
+  type CheckInResult,
   type ScheduleDraft,
   type ScheduleNodeOption,
   type ScheduleUpdateDraft
@@ -64,6 +65,17 @@ export const scheduleService = {
         await publishDataChanged("schedule", existing.id);
       }
       return existing.id;
+    }
+    if (draft.recurrenceTrackingMode === "checkin") {
+      const input = normalizeScheduleDraft({
+        ...draft,
+        startNodeIds: [],
+        targetNodeIds: [],
+        targetProgress: draft.startProgress
+      });
+      const id = await projectScheduleRepository.create(input);
+      await publishDataChanged("schedule", id);
+      return id;
     }
     const [nodes, inheritedNodeIds] = await Promise.all([
       projectScheduleRepository.listProjectNodes(draft.projectId),
@@ -135,6 +147,9 @@ export const scheduleService = {
     }
     const schedule = await projectScheduleRepository.get(id);
     if (!schedule) throw new AppError("安排不存在。");
+    if (schedule.recurrenceTrackingMode === "checkin") {
+      throw new AppError("打卡安排请提交今日打卡结果。");
+    }
     const nodes = await projectScheduleRepository.listProjectNodes(schedule.projectId);
     const statuses = normalizeNodeStatuses(nodeStatuses, nodes);
     const actualIds = nodes
@@ -147,6 +162,35 @@ export const scheduleService = {
     await publishDataChanged("progress", id);
   },
 
+  async submitCheckIns(
+    id: string,
+    scheduledDate: string,
+    results: Record<string, CheckInResult | null>
+  ): Promise<void> {
+    if (!canSubmitActual(scheduledDate, todayKey())) {
+      throw new AppError("未来日期的安排暂时不能提交打卡结果。");
+    }
+    const schedule = await projectScheduleRepository.get(id);
+    if (!schedule) throw new AppError("安排不存在。");
+    if (schedule.recurrenceTrackingMode !== "checkin") {
+      throw new AppError("这不是打卡模式安排。");
+    }
+    const validIds = new Set(schedule.checkInItems.map((item) => item.id));
+    if (
+      Object.keys(results).length !== validIds.size
+      || Object.keys(results).some((itemId) => !validIds.has(itemId))
+      || Object.values(results).some(
+        (result) => result !== null && result !== "completed" && result !== "missed"
+      )
+    ) {
+      throw new AppError("打卡结果不完整或包含无效项目。");
+    }
+    await projectScheduleRepository.submitCheckIns(id, results);
+    await publishDataChanged("schedule", id);
+    await publishDataChanged("worktree", schedule.projectId);
+    await publishDataChanged("progress", schedule.projectId);
+  },
+
   async cancel(id: string): Promise<void> {
     await projectScheduleRepository.cancel(id);
     await publishDataChanged("schedule", id);
@@ -155,6 +199,18 @@ export const scheduleService = {
   async reactivate(id: string, draft: ScheduleUpdateDraft): Promise<void> {
     const schedule = await projectScheduleRepository.get(id);
     if (!schedule) throw new AppError("安排不存在。");
+    if (schedule.recurrenceTrackingMode === "checkin") {
+      await projectScheduleRepository.reactivate(id, {
+        startProgress: schedule.projectCurrentProgress,
+        targetProgress: schedule.projectCurrentProgress,
+        note: schedule.note,
+        startNodeIds: [],
+        targetNodeIds: []
+      });
+      await publishDataChanged("schedule", id);
+      await publishDataChanged("progress", schedule.projectId);
+      return;
+    }
     const nodes = await projectScheduleRepository.listProjectNodes(schedule.projectId);
     const startNodeIds = uniqueValidNodeIds(draft.startNodeIds, nodes);
     const targetNodeIds = uniqueValidNodeIds(draft.targetNodeIds, nodes)

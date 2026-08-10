@@ -35,7 +35,8 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
     recurrenceValue: project?.recurrenceValue ?? null,
     recurrenceStartDate: project?.recurrenceStartDate ?? null,
     recurrenceEndDate: project?.recurrenceEndDate ?? null,
-    recurrenceCount: project?.recurrenceCount ?? null
+    recurrenceCount: project?.recurrenceCount ?? null,
+    recurrenceTrackingMode: project?.recurrenceTrackingMode ?? "node"
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -96,6 +97,7 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
             <span>项目类型</span>
             <select
               value={draft.projectType}
+              disabled={project?.recurrenceTrackingMode === "checkin"}
               onChange={(event) => {
                 const projectType = event.target.value as ProjectType;
                 setDraft({
@@ -107,13 +109,17 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
                     ? draft.recurrenceStartDate ?? new Date().toISOString().slice(0, 10)
                     : null,
                   recurrenceEndDate: projectType === "recurring" ? draft.recurrenceEndDate : null,
-                  recurrenceCount: projectType === "recurring" ? draft.recurrenceCount : null
+                  recurrenceCount: projectType === "recurring" ? draft.recurrenceCount : null,
+                  recurrenceTrackingMode: projectType === "recurring"
+                    ? draft.recurrenceTrackingMode
+                    : "node"
                 });
               }}
             >
               <option value="long_term">长期项目</option>
               <option value="recurring">周期项目 / 课程表</option>
             </select>
+            {project?.recurrenceTrackingMode === "checkin" && <small>打卡项目必须保持为周期项目。</small>}
           </label>
           <label className="field">
             <span>状态</span>
@@ -131,6 +137,36 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
         </div>
         {draft.projectType === "recurring" && (
           <div className="recurrence-fields">
+            <fieldset className="field field--full tracking-mode-field">
+              <legend>安排模式</legend>
+              <div className="tracking-mode-options">
+                <label className={draft.recurrenceTrackingMode === "node" ? "is-selected" : ""}>
+                  <input
+                    type="radio"
+                    name="recurrence-tracking-mode"
+                    value="node"
+                    checked={draft.recurrenceTrackingMode === "node"}
+                    disabled={Boolean(project)}
+                    onChange={() => setDraft({ ...draft, recurrenceTrackingMode: "node" })}
+                  />
+                  <strong>节点模式</strong>
+                  <span>按工作树节点推进，保留未开始、进行中、已完成等完整状态。</span>
+                </label>
+                <label className={draft.recurrenceTrackingMode === "checkin" ? "is-selected" : ""}>
+                  <input
+                    type="radio"
+                    name="recurrence-tracking-mode"
+                    value="checkin"
+                    checked={draft.recurrenceTrackingMode === "checkin"}
+                    disabled={Boolean(project)}
+                    onChange={() => setDraft({ ...draft, recurrenceTrackingMode: "checkin" })}
+                  />
+                  <strong>打卡模式</strong>
+                  <span>所有节点共用项目周期，每个到期日分别记录完成、未完成或未记录。</span>
+                </label>
+              </div>
+              {project && <small>安排模式在项目创建后不可修改。</small>}
+            </fieldset>
             <label className="field">
               <span>周期方式</span>
               <select

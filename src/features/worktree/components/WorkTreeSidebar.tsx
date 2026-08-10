@@ -86,7 +86,7 @@ export function WorkTreeSidebar({
         className={`project-dot project-dot--${project.color}`}
         style={{ "--project-color": project.customColor } as CSSProperties}
       />
-      <span>{project.name}<em>{project.projectType === "recurring" ? "周期" : "长期"}</em></span>
+      <span>{project.name}<em>{project.recurrenceTrackingMode === "checkin" ? "打卡" : project.projectType === "recurring" ? "周期" : "长期"}</em></span>
       <small>{project.currentProgress}%</small>
     </button>
   );

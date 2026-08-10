@@ -224,7 +224,7 @@ export function WorkTreePage() {
   const createNode = (x: number, y: number) =>
     persist(async () => {
       const id = await workTreeService.createNode(graph!.tree.id, {
-        title: "新工作节点",
+          title: project?.recurrenceTrackingMode === "checkin" ? "新打卡节点" : "新工作节点",
         description: "",
         status: "not_started",
         weight: 1,
@@ -330,7 +330,11 @@ export function WorkTreePage() {
                 <h1>{project.name}</h1>
               </div>
               <div className="worktree-header__progress">
-                <span>{graph.nodes.filter((node) => node.status === "completed").length} / {graph.nodes.filter((node) => node.status !== "skipped").length} 节点</span>
+                <span>
+                  {project.recurrenceTrackingMode === "checkin"
+                    ? `累计打卡率 ${project.currentProgress}%`
+                    : `${graph.nodes.filter((node) => node.status === "completed").length} / ${graph.nodes.filter((node) => node.status !== "skipped").length} 节点`}
+                </span>
                 <ProgressBar value={project.currentProgress} compact animated />
                 <small aria-live="polite">{saveState === "saved" ? "已保存" : saveState === "saving" ? "正在保存…" : "保存失败，可重试操作"}</small>
               </div>

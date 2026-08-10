@@ -1,8 +1,9 @@
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use rusqlite::{Connection, OpenFlags};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -10,7 +11,6 @@ use tauri::{
 };
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_sql::{Migration, MigrationKind};
-use rusqlite::{Connection, OpenFlags};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -20,12 +20,13 @@ const STAGED_RESTORE_FILE: &str = "restore-staging.sqlite3";
 const PRE_RESTORE_FILE: &str = "personal-schedule-os.pre-restore.sqlite3";
 const PRE_V3_MIGRATION_FILE: &str = "personal-schedule-os.pre-v3.sqlite3";
 const PRE_V9_MIGRATION_FILE: &str = "personal-schedule-os.pre-v9.sqlite3";
+const PRE_V10_MIGRATION_FILE: &str = "personal-schedule-os.pre-v10.sqlite3";
 const PACKAGE_DATABASE_FILE: &str = "personal-schedule-os.sqlite3";
 const PACKAGE_MANIFEST_FILE: &str = "manifest.json";
 const PACKAGE_UI_STATE_FILE: &str = "ui-state.json";
 const PACKAGE_README_FILE: &str = "README.txt";
 const PACKAGE_FORMAT: &str = "personal-schedule-os-data-package";
-const PACKAGE_SCHEMA_VERSION: u64 = 9;
+const PACKAGE_SCHEMA_VERSION: u64 = 10;
 
 fn validate_restore_database(path: &Path) -> Result<u64, String> {
     let connection = Connection::open_with_flags(
@@ -81,8 +82,9 @@ fn remove_sqlite_sidecars(database: &Path) -> Result<(), String> {
         sqlite_sidecar_path(database, "-shm"),
     ] {
         if sidecar.exists() {
-            fs::remove_file(&sidecar)
-                .map_err(|error| format!("无法清理 SQLite 旁路文件 {}：{error}", sidecar.display()))?;
+            fs::remove_file(&sidecar).map_err(|error| {
+                format!("无法清理 SQLite 旁路文件 {}：{error}", sidecar.display())
+            })?;
         }
     }
     Ok(())
@@ -104,8 +106,8 @@ fn ensure_database_writable(path: &Path) -> Result<(), String> {
 }
 
 fn probe_database_writable(path: &Path) -> Result<(), String> {
-    let connection = Connection::open(path)
-        .map_err(|error| format!("无法打开恢复后的数据库：{error}"))?;
+    let connection =
+        Connection::open(path).map_err(|error| format!("无法打开恢复后的数据库：{error}"))?;
     connection
         .busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|error| format!("无法设置数据库写入等待：{error}"))?;
@@ -121,7 +123,8 @@ fn probe_database_writable(path: &Path) -> Result<(), String> {
 fn rollback_database(database: &Path, safety_copy: &Path) -> Result<(), String> {
     remove_sqlite_sidecars(database)?;
     if database.exists() {
-        fs::remove_file(database).map_err(|error| format!("移除失败的恢复数据库时出错：{error}"))?;
+        fs::remove_file(database)
+            .map_err(|error| format!("移除失败的恢复数据库时出错：{error}"))?;
     }
     if safety_copy.is_file() {
         fs::copy(safety_copy, database)
@@ -144,8 +147,7 @@ fn app_data_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
         .path()
         .app_config_dir()
         .map_err(|error| format!("无法定位应用数据目录：{error}"))?;
-    fs::create_dir_all(&directory)
-        .map_err(|error| format!("无法创建应用数据目录：{error}"))?;
+    fs::create_dir_all(&directory).map_err(|error| format!("无法创建应用数据目录：{error}"))?;
     Ok(directory.join(name))
 }
 
@@ -263,7 +265,8 @@ fn read_archive_text(
 
 fn extract_data_package(source: &Path, staged_database: &Path) -> Result<String, String> {
     let input = File::open(source).map_err(|error| format!("无法打开数据包：{error}"))?;
-    let mut archive = ZipArchive::new(input).map_err(|error| format!("数据包不是有效 ZIP：{error}"))?;
+    let mut archive =
+        ZipArchive::new(input).map_err(|error| format!("数据包不是有效 ZIP：{error}"))?;
 
     let manifest_text = read_archive_text(&mut archive, PACKAGE_MANIFEST_FILE, 1024 * 1024)?;
     let manifest: serde_json::Value = serde_json::from_str(&manifest_text)
@@ -271,7 +274,11 @@ fn extract_data_package(source: &Path, staged_database: &Path) -> Result<String,
     if manifest.get("format").and_then(|value| value.as_str()) != Some(PACKAGE_FORMAT) {
         return Err("该 ZIP 不是 Personal Schedule OS 数据包。".into());
     }
-    if manifest.get("packageVersion").and_then(|value| value.as_u64()) != Some(1) {
+    if manifest
+        .get("packageVersion")
+        .and_then(|value| value.as_u64())
+        != Some(1)
+    {
         return Err("当前应用不支持该数据包版本。".into());
     }
 
@@ -364,6 +371,16 @@ fn backup_database(app: AppHandle, destination_path: String) -> Result<(), Strin
     Ok(())
 }
 
+fn backup_before_v10_migration(app: &AppHandle) -> Result<(), String> {
+    let database = app_data_file(app, DATABASE_FILE)?;
+    let backup = app_data_file(app, PRE_V10_MIGRATION_FILE)?;
+    if database.is_file() && !backup.exists() {
+        fs::copy(database, backup)
+            .map_err(|error| format!("创建 v10 迁移前安全副本失败：{error}"))?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn export_data_package(
     app: AppHandle,
@@ -442,11 +459,11 @@ fn apply_staged_restore(app: AppHandle) -> Result<(), String> {
     if !staged.is_file() {
         return Err("没有通过校验的暂存备份。".into());
     }
-      let database = app_data_file(&app, DATABASE_FILE)?;
-      let safety_copy = app_data_file(&app, PRE_RESTORE_FILE)?;
-      if database.exists() {
-          ensure_database_writable(&database)?;
-          fs::copy(&database, &safety_copy)
+    let database = app_data_file(&app, DATABASE_FILE)?;
+    let safety_copy = app_data_file(&app, PRE_RESTORE_FILE)?;
+    if database.exists() {
+        ensure_database_writable(&database)?;
+        fs::copy(&database, &safety_copy)
             .map_err(|error| format!("创建恢复前安全副本失败：{error}"))?;
     }
     remove_sqlite_sidecars(&database)?;
@@ -469,8 +486,7 @@ fn apply_staged_restore(app: AppHandle) -> Result<(), String> {
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let open_main = MenuItem::with_id(app, "open-main", "打开主窗口", true, None::<&str>)?;
-    let open_widget =
-        MenuItem::with_id(app, "open-widget", "打开桌面缩略窗", true, None::<&str>)?;
+    let open_widget = MenuItem::with_id(app, "open-widget", "打开桌面缩略窗", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open_main, &open_widget, &quit])?;
 
@@ -559,9 +575,7 @@ pub fn run() {
         Migration {
             version: 8,
             description: "add_flat_project_folders",
-            sql: normalized_migration_sql(include_str!(
-                "../migrations/0008_project_folders.sql"
-            )),
+            sql: normalized_migration_sql(include_str!("../migrations/0008_project_folders.sql")),
             kind: MigrationKind::Up,
         },
         Migration {
@@ -569,6 +583,14 @@ pub fn run() {
             description: "sync_schedule_and_work_node_statuses",
             sql: normalized_migration_sql(include_str!(
                 "../migrations/0009_schedule_node_status_sync.sql"
+            )),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 10,
+            description: "add_recurring_checkin_mode",
+            sql: normalized_migration_sql(include_str!(
+                "../migrations/0010_recurring_checkin_mode.sql"
             )),
             kind: MigrationKind::Up,
         },
@@ -580,6 +602,7 @@ pub fn run() {
                 .setup(|app, _api| {
                     backup_before_v3_migration(app)
                         .and_then(|_| backup_before_v9_migration(app))
+                        .and_then(|_| backup_before_v10_migration(app))
                         .map_err(|error| std::io::Error::other(error).into())
                 })
                 .build(),
@@ -697,9 +720,9 @@ mod tests {
         fs::remove_file(staged).expect("remove staged");
     }
 
-      #[cfg(windows)]
-      #[test]
-      fn restored_database_is_made_writable_and_accepts_a_write_transaction() {
+    #[cfg(windows)]
+    #[test]
+    fn restored_database_is_made_writable_and_accepts_a_write_transaction() {
         let database = unique_temp_file("restore.sqlite3");
         {
             let connection = Connection::open(&database).expect("create restore database");
@@ -746,7 +769,10 @@ mod tests {
             .execute_batch(include_str!("../migrations/0002_project_schedules.sql"))
             .expect("apply v2");
         connection
-            .execute("UPDATE projects SET current_progress = 42 WHERE id = 'project-a'", [])
+            .execute(
+                "UPDATE projects SET current_progress = 42 WHERE id = 'project-a'",
+                [],
+            )
             .expect("set legacy progress");
         connection
             .execute_batch(include_str!("../migrations/0003_work_trees.sql"))
@@ -775,8 +801,15 @@ mod tests {
             .execute_batch(include_str!("../migrations/0008_project_folders.sql"))
             .expect("apply v8");
         connection
-            .execute_batch(include_str!("../migrations/0009_schedule_node_status_sync.sql"))
+            .execute_batch(include_str!(
+                "../migrations/0009_schedule_node_status_sync.sql"
+            ))
             .expect("apply v9");
+        connection
+            .execute_batch(include_str!(
+                "../migrations/0010_recurring_checkin_mode.sql"
+            ))
+            .expect("apply v10");
 
         let count: i64 = connection
             .query_row(
@@ -795,9 +828,17 @@ mod tests {
         let version: i64 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("schema version");
+        let tracking_mode: String = connection
+            .query_row(
+                "SELECT recurrence_tracking_mode FROM projects WHERE id='project-a'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("tracking mode");
         assert_eq!(count, 1);
         assert_eq!(legacy, 42);
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
+        assert_eq!(tracking_mode, "node");
 
         connection
             .execute(
@@ -850,24 +891,227 @@ mod tests {
                 |row| row.get(0),
             )
             .expect("auto-created tree");
-        connection.execute_batch(
-            &format!("INSERT INTO work_nodes
+        connection
+            .execute_batch(&format!(
+                "INSERT INTO work_nodes
               (id,tree_id,title,status,weight,position_x,position_y,created_at,updated_at)
              VALUES ('a','{tree_id}','A','completed',3,0,0,'2026-01-01','2026-01-01');
              INSERT INTO work_nodes
               (id,tree_id,title,status,weight,position_x,position_y,created_at,updated_at)
-             VALUES ('b','{tree_id}','B','not_started',1,1,1,'2026-01-01','2026-01-01');")
-        ).expect("insert nodes");
+             VALUES ('b','{tree_id}','B','not_started',1,1,1,'2026-01-01','2026-01-01');"
+            ))
+            .expect("insert nodes");
         let average: i64 = connection
-            .query_row("SELECT current_progress FROM projects WHERE id='p'", [], |row| row.get(0))
+            .query_row(
+                "SELECT current_progress FROM projects WHERE id='p'",
+                [],
+                |row| row.get(0),
+            )
             .expect("average");
         assert_eq!(average, 50);
-        connection.execute("UPDATE projects SET progress_mode='weighted' WHERE id='p'", []).unwrap();
-        connection.execute("UPDATE work_nodes SET weight=weight WHERE id='a'", []).unwrap();
+        connection
+            .execute(
+                "UPDATE projects SET progress_mode='weighted' WHERE id='p'",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute("UPDATE work_nodes SET weight=weight WHERE id='a'", [])
+            .unwrap();
         let weighted: i64 = connection
-            .query_row("SELECT current_progress FROM projects WHERE id='p'", [], |row| row.get(0))
+            .query_row(
+                "SELECT current_progress FROM projects WHERE id='p'",
+                [],
+                |row| row.get(0),
+            )
             .expect("weighted");
         assert_eq!(weighted, 75);
+    }
+
+    #[test]
+    fn recurring_checkins_are_atomic_and_keep_node_lifecycle_separate() {
+        let connection = Connection::open_in_memory().expect("open sqlite");
+        for migration in [
+            include_str!("../migrations/0001_initial.sql"),
+            include_str!("../migrations/0002_project_schedules.sql"),
+            include_str!("../migrations/0003_work_trees.sql"),
+            include_str!("../migrations/0004_atomic_project_work_tree.sql"),
+            include_str!("../migrations/0005_atomic_graph_mutations.sql"),
+            include_str!("../migrations/0006_schedule_insights_and_recurring_projects.sql"),
+            include_str!("../migrations/0007_node_milestones_and_recurrence_end.sql"),
+            include_str!("../migrations/0008_project_folders.sql"),
+            include_str!("../migrations/0009_schedule_node_status_sync.sql"),
+            include_str!("../migrations/0010_recurring_checkin_mode.sql"),
+        ] {
+            connection
+                .execute_batch(migration)
+                .expect("apply migration");
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO projects
+                   (id,name,description,status,color,custom_color,project_type,
+                    recurrence_kind,recurrence_value,recurrence_start_date,
+                    recurrence_tracking_mode,created_at,updated_at)
+                 VALUES ('habit','Habit','','active','ocean','#3778d4','recurring',
+                         'interval',1,date('now','localtime'),'checkin',
+                         strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                 INSERT INTO work_nodes
+                   (id,tree_id,title,status,position_x,position_y,created_at,updated_at)
+                 SELECT 'water',id,'Drink water','not_started',0,0,
+                        strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                 FROM work_trees WHERE project_id='habit';
+                 INSERT INTO work_nodes
+                   (id,tree_id,title,status,position_x,position_y,created_at,updated_at)
+                 SELECT 'read',id,'Read','not_started',1,1,
+                        strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                 FROM work_trees WHERE project_id='habit';
+                 INSERT INTO recurring_schedule_generation_requests
+                   (id,occurrences_json,created_at)
+                 VALUES ('generate',json_array(json_object(
+                   'projectId','habit','date',date('now','localtime'))),
+                   strftime('%Y-%m-%dT%H:%M:%fZ','now'));",
+            )
+            .expect("create checkin schedule");
+
+        let schedule_id: String = connection
+            .query_row(
+                "SELECT id FROM project_schedules WHERE project_id='habit'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("schedule");
+        let items: Vec<(String, String)> = {
+            let mut statement = connection
+                .prepare("SELECT id,node_id FROM schedule_checkin_items WHERE schedule_id=?1 ORDER BY node_id")
+                .expect("prepare items");
+            statement
+                .query_map([&schedule_id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .expect("query items")
+                .collect::<Result<_, _>>()
+                .expect("collect items")
+        };
+        assert_eq!(items.len(), 2);
+        let results = serde_json::json!({
+            items[0].0.clone(): "completed",
+            items[1].0.clone(): null
+        });
+        connection
+            .execute(
+                "INSERT INTO schedule_checkin_submission_requests
+                   (id,schedule_id,results_json,submitted_at)
+                 VALUES ('submit',?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+                params![schedule_id, results.to_string()],
+            )
+            .expect("submit checkins");
+
+        let progress: i64 = connection
+            .query_row(
+                "SELECT current_progress FROM projects WHERE id='habit'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("progress");
+        let active_nodes: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM work_nodes WHERE status='in_progress'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("active nodes");
+        let schedule_status: String = connection
+            .query_row(
+                "SELECT status FROM project_schedules WHERE id=?1",
+                [&schedule_id],
+                |row| row.get(0),
+            )
+            .expect("schedule status");
+        assert_eq!(progress, 50);
+        assert_eq!(active_nodes, 1);
+        assert_eq!(schedule_status, "submitted");
+
+        connection
+            .execute(
+                "UPDATE project_schedules
+                 SET status='cancelled',actual_progress=NULL,actual_submitted_at=NULL,
+                     updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                 WHERE id=?1",
+                [&schedule_id],
+            )
+            .expect("cancel checkin schedule");
+        let cancelled_progress: i64 = connection
+            .query_row(
+                "SELECT current_progress FROM projects WHERE id='habit'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("cancelled progress");
+        assert_eq!(cancelled_progress, 0);
+        connection
+            .execute(
+                "UPDATE project_schedules SET status='planned',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1",
+                [&schedule_id],
+            )
+            .expect("reactivate checkin schedule");
+        let reactivated_progress: i64 = connection
+            .query_row(
+                "SELECT current_progress FROM projects WHERE id='habit'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("reactivated progress");
+        assert_eq!(reactivated_progress, 50);
+
+        let cleared = serde_json::json!({
+            items[0].0.clone(): null,
+            items[1].0.clone(): null
+        });
+        connection
+            .execute(
+                "INSERT INTO schedule_checkin_submission_requests
+                   (id,schedule_id,results_json,submitted_at)
+                 VALUES ('clear',?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+                params![schedule_id, cleared.to_string()],
+            )
+            .expect("clear checkins");
+        let cleared_state: (i64, String, i64) = connection
+            .query_row(
+                "SELECT project.current_progress,schedule.status,
+                        (SELECT COUNT(*) FROM work_nodes WHERE status='in_progress')
+                 FROM projects project JOIN project_schedules schedule ON schedule.project_id=project.id
+                 WHERE project.id='habit'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("cleared state");
+        assert_eq!(cleared_state, (0, "planned".into(), 1));
+
+        connection
+            .execute_batch(
+                "INSERT INTO project_schedules
+                   (id,project_id,scheduled_date,start_progress,target_progress,note,status,is_recurring,created_at,updated_at)
+                 VALUES ('future','habit',date('now','localtime','+1 day'),0,0,'周期打卡','planned',1,
+                         strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                 DELETE FROM work_nodes WHERE id='water';",
+            )
+            .expect("delete node with history and future item");
+        let preserved_history: (i64, String) = connection
+            .query_row(
+                "SELECT node_id IS NULL,node_title FROM schedule_checkin_items
+                 WHERE schedule_id=?1 AND node_title='Drink water'",
+                [&schedule_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("historical snapshot");
+        let future_items: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM schedule_checkin_items WHERE schedule_id='future'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("future items");
+        assert_eq!(preserved_history, (1, "Drink water".into()));
+        assert_eq!(future_items, 1);
     }
 
     #[test]
@@ -882,7 +1126,9 @@ mod tests {
             include_str!("../migrations/0006_schedule_insights_and_recurring_projects.sql"),
             include_str!("../migrations/0007_node_milestones_and_recurrence_end.sql"),
         ] {
-            connection.execute_batch(migration).expect("apply migration");
+            connection
+                .execute_batch(migration)
+                .expect("apply migration");
         }
         connection
             .execute(
@@ -980,7 +1226,9 @@ mod tests {
             include_str!("../migrations/0006_schedule_insights_and_recurring_projects.sql"),
             include_str!("../migrations/0007_node_milestones_and_recurrence_end.sql"),
         ] {
-            connection.execute_batch(migration).expect("apply migration");
+            connection
+                .execute_batch(migration)
+                .expect("apply migration");
         }
         connection
             .execute(
@@ -1046,7 +1294,9 @@ mod tests {
             include_str!("../migrations/0006_schedule_insights_and_recurring_projects.sql"),
             include_str!("../migrations/0007_node_milestones_and_recurrence_end.sql"),
         ] {
-            connection.execute_batch(migration).expect("apply migration");
+            connection
+                .execute_batch(migration)
+                .expect("apply migration");
         }
         connection
             .execute(
@@ -1106,7 +1356,9 @@ mod tests {
     #[test]
     fn project_folders_preserve_projects_and_enforce_membership_dag() {
         let connection = Connection::open_in_memory().expect("open sqlite");
-        connection.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        connection
+            .execute_batch("PRAGMA foreign_keys = ON;")
+            .unwrap();
         for migration in [
             include_str!("../migrations/0001_initial.sql"),
             include_str!("../migrations/0002_project_schedules.sql"),
@@ -1117,10 +1369,13 @@ mod tests {
             include_str!("../migrations/0007_node_milestones_and_recurrence_end.sql"),
             include_str!("../migrations/0008_project_folders.sql"),
         ] {
-            connection.execute_batch(migration).expect("apply migration");
+            connection
+                .execute_batch(migration)
+                .expect("apply migration");
         }
-        connection.execute_batch(
-            "INSERT INTO projects
+        connection
+            .execute_batch(
+                "INSERT INTO projects
                (id,name,description,current_progress,created_at,updated_at)
              VALUES
                ('p1','P1','',20,'2026-01-01','2026-01-01'),
@@ -1143,54 +1398,66 @@ mod tests {
              VALUES ('m3','p3','f2','2026-01-01');
              INSERT INTO project_folder_edges
                (id,folder_id,source_project_id,target_project_id,created_at,updated_at)
-             VALUES ('e1','f1','p1','p2','2026-01-01','2026-01-01');"
-        ).expect("seed folder data");
+             VALUES ('e1','f1','p1','p2','2026-01-01','2026-01-01');",
+            )
+            .expect("seed folder data");
 
-        let average: f64 = connection.query_row(
-            "SELECT AVG(p.current_progress)
+        let average: f64 = connection
+            .query_row(
+                "SELECT AVG(p.current_progress)
              FROM project_folder_members m JOIN projects p ON p.id=m.project_id
              WHERE m.folder_id='f1' AND p.archived_at IS NULL",
-            [],
-            |row| row.get(0),
-        ).expect("folder average");
+                [],
+                |row| row.get(0),
+            )
+            .expect("folder average");
         assert_eq!(average, 50.0);
 
-        assert!(connection.execute(
-            "INSERT INTO project_folder_edges
+        assert!(connection
+            .execute(
+                "INSERT INTO project_folder_edges
                (id,folder_id,source_project_id,target_project_id,created_at,updated_at)
              VALUES ('cycle','f1','p2','p1','2026-01-01','2026-01-01')",
-            []
-        ).is_err());
-        assert!(connection.execute(
-            "INSERT INTO project_folder_edges
+                []
+            )
+            .is_err());
+        assert!(connection
+            .execute(
+                "INSERT INTO project_folder_edges
                (id,folder_id,source_project_id,target_project_id,created_at,updated_at)
              VALUES ('cross','f1','p1','p3','2026-01-01','2026-01-01')",
-            []
-        ).is_err());
+                []
+            )
+            .is_err());
 
-        connection.execute(
-            "UPDATE projects SET archived_at='2026-01-03' WHERE id='p2'",
-            []
-        ).expect("archive member");
-        let visible_average: f64 = connection.query_row(
-            "SELECT AVG(p.current_progress)
+        connection
+            .execute(
+                "UPDATE projects SET archived_at='2026-01-03' WHERE id='p2'",
+                [],
+            )
+            .expect("archive member");
+        let visible_average: f64 = connection
+            .query_row(
+                "SELECT AVG(p.current_progress)
              FROM project_folder_members m JOIN projects p ON p.id=m.project_id
              WHERE m.folder_id='f1' AND p.archived_at IS NULL",
-            [],
-            |row| row.get(0),
-        ).expect("visible average");
+                [],
+                |row| row.get(0),
+            )
+            .expect("visible average");
         assert_eq!(visible_average, 20.0);
-        connection.execute(
-            "UPDATE projects SET archived_at=NULL WHERE id='p2'",
-            []
-        ).expect("restore member");
-        let restored_average: f64 = connection.query_row(
-            "SELECT AVG(p.current_progress)
+        connection
+            .execute("UPDATE projects SET archived_at=NULL WHERE id='p2'", [])
+            .expect("restore member");
+        let restored_average: f64 = connection
+            .query_row(
+                "SELECT AVG(p.current_progress)
              FROM project_folder_members m JOIN projects p ON p.id=m.project_id
              WHERE m.folder_id='f1' AND p.archived_at IS NULL",
-            [],
-            |row| row.get(0),
-        ).expect("restored average");
+                [],
+                |row| row.get(0),
+            )
+            .expect("restored average");
         assert_eq!(restored_average, 50.0);
 
         connection.execute(
@@ -1199,23 +1466,28 @@ mod tests {
              VALUES ('s1','p1','2026-01-02',0,20,'','planned','2026-01-01','2026-01-01')",
             []
         ).expect("schedule");
-        connection.execute("DELETE FROM project_folders WHERE id='f1'", [])
+        connection
+            .execute("DELETE FROM project_folders WHERE id='f1'", [])
             .expect("delete folder");
-        let preserved: (i64, i64, i64) = connection.query_row(
-            "SELECT
+        let preserved: (i64, i64, i64) = connection
+            .query_row(
+                "SELECT
                (SELECT COUNT(*) FROM projects WHERE id IN ('p1','p2')),
                (SELECT COUNT(*) FROM project_schedules WHERE id='s1'),
                (SELECT COUNT(*) FROM project_folder_members WHERE project_id IN ('p1','p2'))",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        ).expect("preserved data");
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("preserved data");
         assert_eq!(preserved, (2, 1, 0));
     }
 
     #[test]
     fn schedule_node_statuses_sync_both_ways_and_reset_atomically() {
         let connection = Connection::open_in_memory().expect("open sqlite");
-        connection.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        connection
+            .execute_batch("PRAGMA foreign_keys = ON;")
+            .unwrap();
         for migration in [
             include_str!("../migrations/0001_initial.sql"),
             include_str!("../migrations/0002_project_schedules.sql"),
@@ -1227,32 +1499,41 @@ mod tests {
             include_str!("../migrations/0008_project_folders.sql"),
             include_str!("../migrations/0009_schedule_node_status_sync.sql"),
         ] {
-            connection.execute_batch(migration).expect("apply migration");
+            connection
+                .execute_batch(migration)
+                .expect("apply migration");
         }
-        connection.execute(
-            "INSERT INTO projects (id,name,description,created_at,updated_at)
+        connection
+            .execute(
+                "INSERT INTO projects (id,name,description,created_at,updated_at)
              VALUES ('p','Project','','2000-01-01','2000-01-01')",
-            [],
-        ).expect("project");
-        let tree_id: String = connection.query_row(
-            "SELECT id FROM work_trees WHERE project_id='p'",
-            [],
-            |row| row.get(0),
-        ).expect("tree");
+                [],
+            )
+            .expect("project");
+        let tree_id: String = connection
+            .query_row(
+                "SELECT id FROM work_trees WHERE project_id='p'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("tree");
         for (id, status) in [
             ("a", "completed"),
             ("b", "not_started"),
             ("c", "in_progress"),
         ] {
-            connection.execute(
-                "INSERT INTO work_nodes
+            connection
+                .execute(
+                    "INSERT INTO work_nodes
                    (id,tree_id,title,status,position_x,position_y,created_at,updated_at)
                  VALUES (?1,?2,?1,?3,0,0,'2000-01-01','2000-01-01')",
-                params![id, tree_id, status],
-            ).expect("node");
+                    params![id, tree_id, status],
+                )
+                .expect("node");
         }
-        connection.execute_batch(
-            "INSERT INTO project_schedules
+        connection
+            .execute_batch(
+                "INSERT INTO project_schedules
                (id,project_id,scheduled_date,start_progress,target_progress,
                 start_node_ids,target_node_ids,note,status,created_at,updated_at)
              VALUES
@@ -1264,62 +1545,82 @@ mod tests {
                (id,schedule_id,actual_node_ids,actual_progress,submitted_at,node_statuses)
              VALUES
                ('submit','s1','[\"b\"]',33,'2000-01-02T12:00:00Z',
-                '{\"a\":\"not_started\",\"b\":\"completed\",\"c\":\"in_progress\"}');"
-        ).expect("submit status snapshot");
+                '{\"a\":\"not_started\",\"b\":\"completed\",\"c\":\"in_progress\"}');",
+            )
+            .expect("submit status snapshot");
 
-        let statuses: (String, String, String) = connection.query_row(
-            "SELECT
+        let statuses: (String, String, String) = connection
+            .query_row(
+                "SELECT
                (SELECT status FROM work_nodes WHERE id='a'),
                (SELECT status FROM work_nodes WHERE id='b'),
                (SELECT status FROM work_nodes WHERE id='c')",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        ).expect("work node statuses");
-        assert_eq!(statuses, ("not_started".into(), "completed".into(), "in_progress".into()));
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("work node statuses");
+        assert_eq!(
+            statuses,
+            (
+                "not_started".into(),
+                "completed".into(),
+                "in_progress".into()
+            )
+        );
 
-        connection.execute(
-            "UPDATE work_nodes SET status='completed',updated_at='2000-01-02T13:00:00Z'
+        connection
+            .execute(
+                "UPDATE work_nodes SET status='completed',updated_at='2000-01-02T13:00:00Z'
              WHERE id='c'",
-            [],
-        ).expect("update from work tree");
-        let synchronized: (String, String, i64) = connection.query_row(
-            "SELECT
+                [],
+            )
+            .expect("update from work tree");
+        let synchronized: (String, String, i64) = connection
+            .query_row(
+                "SELECT
                json_extract(actual_node_statuses,'$.c'),
                actual_node_ids,
                actual_progress
              FROM project_schedules WHERE id='s1'",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        ).expect("synchronized schedule");
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("synchronized schedule");
         assert_eq!(synchronized.0, "completed");
         assert!(synchronized.1.contains("\"b\""));
         assert!(synchronized.1.contains("\"c\""));
         assert_eq!(synchronized.2, 67);
 
-        let carried_count: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM json_each(
+        let carried_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM json_each(
                (SELECT start_node_ids FROM project_schedules WHERE id='s2')
              )",
-            [],
-            |row| row.get(0),
-        ).expect("carried full snapshot");
+                [],
+                |row| row.get(0),
+            )
+            .expect("carried full snapshot");
         assert_eq!(carried_count, 2);
 
-        connection.execute(
-            "INSERT INTO project_progress_reset_requests (id,project_id,created_at)
+        connection
+            .execute(
+                "INSERT INTO project_progress_reset_requests (id,project_id,created_at)
              VALUES ('reset','p','2000-01-02T14:00:00Z')",
-            [],
-        ).expect("reset project progress");
-        let reset: (i64, i64, i64) = connection.query_row(
-            "SELECT
+                [],
+            )
+            .expect("reset project progress");
+        let reset: (i64, i64, i64) = connection
+            .query_row(
+                "SELECT
                (SELECT COUNT(*) FROM work_nodes WHERE tree_id=?1 AND status='not_started'),
                (SELECT current_progress FROM projects WHERE id='p'),
                (SELECT COUNT(*) FROM json_each(
                   (SELECT start_node_ids FROM project_schedules WHERE id='s2')
                 ))",
-            [&tree_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        ).expect("reset state");
+                [&tree_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("reset state");
         assert_eq!(reset, (3, 0, 0));
     }
 }

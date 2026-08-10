@@ -19,6 +19,7 @@ interface ProjectRow {
   recurrence_start_date: string | null;
   recurrence_end_date: string | null;
   recurrence_count: number | null;
+  recurrence_tracking_mode: Project["recurrenceTrackingMode"];
   scheduled_days: number;
   submitted_days: number;
   average_actual_increase: number | null;
@@ -48,6 +49,7 @@ function mapProject(row: ProjectRow): Project {
     recurrenceStartDate: row.recurrence_start_date,
     recurrenceEndDate: row.recurrence_end_date,
     recurrenceCount: row.recurrence_count === null ? null : Number(row.recurrence_count),
+    recurrenceTrackingMode: row.recurrence_tracking_mode,
     scheduledDays: Number(row.scheduled_days),
     submittedDays: Number(row.submitted_days),
     averageActualIncrease: row.average_actual_increase === null ? null : Number(row.average_actual_increase),
@@ -66,7 +68,7 @@ const PROJECT_QUERY = `
          p.progress_mode, p.progress_source, p.legacy_progress, p.status, p.color,
          p.custom_color, p.project_type, p.recurrence_kind, p.recurrence_value,
          p.recurrence_start_date,
-         p.recurrence_end_date, p.recurrence_count,
+         p.recurrence_end_date, p.recurrence_count, p.recurrence_tracking_mode,
          p.archived_at, p.created_at, p.updated_at,
          COALESCE(stats.scheduled_days, 0) AS scheduled_days,
          COALESCE(stats.submitted_days, 0) AS submitted_days,
@@ -137,13 +139,14 @@ export const projectRepository = {
         `INSERT INTO projects
            (id, name, description, status, color, custom_color, project_type,
             recurrence_kind, recurrence_value, recurrence_start_date,
-            recurrence_end_date, recurrence_count, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)`,
+            recurrence_end_date, recurrence_count, recurrence_tracking_mode,
+            created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)`,
         [
           id, input.name, input.description, input.status, input.color,
           input.customColor, input.projectType, input.recurrenceKind,
           input.recurrenceValue, input.recurrenceStartDate, input.recurrenceEndDate,
-          input.recurrenceCount, timestamp
+          input.recurrenceCount, input.recurrenceTrackingMode, timestamp
         ]
       );
       return id;
@@ -160,13 +163,14 @@ export const projectRepository = {
          SET name = $1, description = $2, status = $3, color = $4,
              custom_color = $5, project_type = $6, recurrence_kind = $7,
              recurrence_value = $8, recurrence_start_date = $9,
-             recurrence_end_date = $10, recurrence_count = $11, updated_at = $12
-         WHERE id = $13 AND archived_at IS NULL`,
+             recurrence_end_date = $10, recurrence_count = $11,
+             recurrence_tracking_mode = $12, updated_at = $13
+         WHERE id = $14 AND archived_at IS NULL`,
         [
           input.name, input.description, input.status, input.color, input.customColor,
           input.projectType, input.recurrenceKind, input.recurrenceValue,
           input.recurrenceStartDate, input.recurrenceEndDate, input.recurrenceCount,
-          new Date().toISOString(), id
+          input.recurrenceTrackingMode, new Date().toISOString(), id
         ]
       );
       if (result.rowsAffected !== 1) throw new Error("project not found");

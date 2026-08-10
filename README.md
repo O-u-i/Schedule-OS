@@ -1,8 +1,8 @@
 # Soren Schedule OS
 
-Soren Schedule OS 是一款仅供个人使用的 Windows 本地桌面应用。v2.2 提供统一蛇形工作树布局、紧凑项目管理区，以及可跨电脑恢复的本地 ZIP 数据包。
+Soren Schedule OS 是一款仅供个人使用的 Windows 本地桌面应用。v2.3 为周期项目增加节点推进与逐日打卡两种固定安排模式，并保留统一蛇形工作树和可迁移的本地 ZIP 数据包。
 
-## v2.2.1 功能
+## v2.3.0 功能
 
 - 长期项目创建、编辑、状态、颜色和归档
 - 月历同日最多直接显示 6 个项目，选中日期详情和原生拖放安排
@@ -16,6 +16,8 @@ Soren Schedule OS 是一款仅供个人使用的 Windows 本地桌面应用。v2
 - 平均节点与节点权重两种自动进度模式
 - 节点安排到日历，桌面缩略窗显示节点标题和项目自动进度
 - 安排实际节点状态与工作树双向同步，并支持项目进度一键清零
+- 周期项目可选择节点模式或打卡模式；打卡模式逐节点记录完成、未完成和未记录
+- 打卡工作树使用未开始/进行中生命周期，并按全部到期项计算累计打卡率
 - 同项目同日唯一安排，重复拖放直接打开已有安排
 - 起始、目标和实际进度管理
 - 下一次计划、下一目标和最新实际进度
@@ -49,9 +51,9 @@ npm.cmd run tauri build -- --bundles nsis
 
 ## 数据
 
-业务数据库位于 Tauri AppConfig 目录下的 `personal-schedule-os.sqlite3`。v3 migration 为旧项目幂等创建默认工作树；v8 只追加项目文件夹、成员和文件夹连线表；v9 增加安排节点状态快照与原子进度重置。任务旧模型仍只在 `legacy_tasks` 中保留用于迁移审计。
+业务数据库位于 Tauri AppConfig 目录下的 `personal-schedule-os.sqlite3`。v3 migration 为旧项目幂等创建默认工作树；v8 只追加项目文件夹、成员和文件夹连线表；v9 增加安排节点状态快照与原子进度重置；v10 增加周期打卡模式、打卡明细和累计打卡率投影。任务旧模型仍只在 `legacy_tasks` 中保留用于迁移审计。
 
-关键数据库升级前，应用会生成 `personal-schedule-os.pre-v3.sqlite3` 或 `personal-schedule-os.pre-v9.sqlite3` 安全副本。设置页可导出 ZIP 数据包，包内以单层结构保存数据库、界面状态、清单和说明；恢复时会校验 ZIP 格式、SQLite 完整性、schema version 和必要数据表，恢复失败不会覆盖当前数据库。旧版 `.sqlite3` 备份仍可恢复。
+关键数据库升级前，应用会生成 `personal-schedule-os.pre-v3.sqlite3`、`personal-schedule-os.pre-v9.sqlite3` 或 `personal-schedule-os.pre-v10.sqlite3` 安全副本。设置页可导出 ZIP 数据包，包内以单层结构保存数据库、界面状态、清单和说明；恢复时会校验 ZIP 格式、SQLite 完整性、schema version 和必要数据表，恢复失败不会覆盖当前数据库。旧版 `.sqlite3` 备份仍可恢复。
 
 ## 快速使用
 

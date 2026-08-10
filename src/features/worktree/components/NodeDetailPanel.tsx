@@ -20,6 +20,11 @@ interface Props {
 export function NodeDetailPanel(props: Props) {
   const [draft, setDraft] = useState<WorkNodeDraft | null>(null);
   const [scheduleDate, setScheduleDate] = useState("");
+  const isCheckInMode = props.project.projectType === "recurring"
+    && props.project.recurrenceTrackingMode === "checkin";
+  const availableStatuses = isCheckInMode
+    ? NODE_STATUSES.filter((status) => status === "not_started" || status === "in_progress")
+    : NODE_STATUSES;
 
   useEffect(() => {
     setDraft(
@@ -69,35 +74,36 @@ export function NodeDetailPanel(props: Props) {
               value={draft.status}
               onChange={(event) => setDraft({ ...draft, status: event.target.value as WorkNodeStatus })}
             >
-              {NODE_STATUSES.map((status) => (
+              {availableStatuses.map((status) => (
                 <option key={status} value={status}>{workTreeService.statusLabel(status)}</option>
               ))}
             </select>
           </label>
           <div className="form__grid">
-            <label className="field">
+            {!isCheckInMode && <label className="field">
               <span>权重</span>
               <input type="number" min={1} step={1} value={draft.weight} onChange={(event) => setDraft({ ...draft, weight: Number(event.target.value) })} />
-            </label>
+            </label>}
             <label className="field">
               <span>截止日期</span>
               <input type="date" value={draft.deadline ?? ""} onChange={(event) => setDraft({ ...draft, deadline: event.target.value || null })} />
             </label>
           </div>
-          <label className="check-row">
+          {!isCheckInMode && <label className="check-row">
             <input type="checkbox" checked={draft.includeInProgress} onChange={(event) => setDraft({ ...draft, includeInProgress: event.target.checked })} />
             计入项目进度
-          </label>
-          <label className="check-row">
+          </label>}
+          {!isCheckInMode && <label className="check-row">
             <input type="checkbox" checked={draft.isOptional} onChange={(event) => setDraft({ ...draft, isOptional: event.target.checked })} />
             可选节点
-          </label>
+          </label>}
+          {isCheckInMode && <small>每日完成结果在安排区记录；工作树状态只表示该打卡事项是否已经开始执行。</small>}
           <button className="button button--primary" disabled={props.busy}>保存节点</button>
           <div className="button-row">
             <button type="button" className="button button--ghost" onClick={() => void props.onDuplicate()}>复制</button>
             <button type="button" className="button button--danger-ghost" onClick={() => void props.onDelete()}>删除</button>
           </div>
-          <hr />
+          {!isCheckInMode && <><hr />
           <label className="field">
             <span>安排到日历</span>
             <input type="date" value={scheduleDate} onChange={(event) => setScheduleDate(event.target.value)} />
@@ -106,20 +112,21 @@ export function NodeDetailPanel(props: Props) {
             {props.node.scheduledDate ? "更新安排关联" : "创建节点安排"}
           </button>
           <small>同一项目同一天仍只保留一条安排。</small>
+          </>}
         </form>
       ) : (
         <div className="node-panel__project">
           <span className="eyebrow">项目设置</span>
           <h2>{props.project.name}</h2>
           <p>{props.project.description || "尚未填写项目说明。"}</p>
-          <label className="field">
+          {!isCheckInMode && <label className="field">
             <span>进度模式</span>
             <select value={props.project.progressMode} onChange={(event) => void props.onProgressMode(event.target.value as Project["progressMode"])}>
               <option value="average">平均节点</option>
               <option value="weighted">节点权重</option>
             </select>
-          </label>
-          <p>当前自动进度：<strong>{props.project.currentProgress}%</strong></p>
+          </label>}
+          <p>{isCheckInMode ? "累计打卡率" : "当前自动进度"}：<strong>{props.project.currentProgress}%</strong></p>
           <button className="button button--soft" onClick={props.onEditProject}>编辑项目名称与说明</button>
           <button className="button button--danger-ghost" onClick={() => void props.onReset()}>仅重置工作树</button>
           <button className="button button--ghost" onClick={() => void props.onArchive()}>归档整个项目</button>

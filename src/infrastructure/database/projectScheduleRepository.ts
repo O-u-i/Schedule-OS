@@ -1,4 +1,5 @@
 import type {
+  CheckInResult,
   ProjectSchedule,
   ScheduleDraft,
   ScheduleNodeOption,
@@ -7,6 +8,7 @@ import type {
 import { AppError } from "../../shared/errors";
 import { getDatabase } from "./client";
 import { recurringDates } from "../../features/schedule/recurrence";
+import { todayKey } from "../../shared/dates";
 
 interface ScheduleRow {
   id: string;
@@ -14,6 +16,7 @@ interface ScheduleRow {
   project_name: string;
   project_color: string;
   project_type: ProjectSchedule["projectType"];
+  recurrence_tracking_mode: ProjectSchedule["recurrenceTrackingMode"];
   project_current_progress: number;
   work_node_id: string | null;
   work_node_title: string | null;
@@ -29,19 +32,30 @@ interface ScheduleRow {
   target_node_ids: string;
   actual_node_ids: string;
   actual_node_statuses: string;
+  checkin_items: string;
   created_at: string;
   updated_at: string;
 }
 
 const SELECT = `
   SELECT s.id, s.project_id, p.name AS project_name, p.custom_color AS project_color,
-         p.project_type,
+         p.project_type, p.recurrence_tracking_mode,
          p.current_progress AS project_current_progress,
          s.work_node_id, n.title AS work_node_title,
          s.scheduled_date, s.start_progress, s.target_progress,
          s.actual_progress, s.actual_submitted_at, s.note, s.status, s.is_recurring,
          s.start_node_ids, s.target_node_ids, s.actual_node_ids,
          s.actual_node_statuses,
+         COALESCE((
+           SELECT json_group_array(json_object(
+             'id', item.id,
+             'nodeId', item.node_id,
+             'nodeTitle', item.node_title,
+             'result', item.result,
+             'recordedAt', item.recorded_at
+           ))
+           FROM schedule_checkin_items item WHERE item.schedule_id = s.id
+         ), '[]') AS checkin_items,
          s.created_at, s.updated_at
   FROM project_schedules s
   JOIN projects p ON p.id = s.project_id
@@ -74,12 +88,39 @@ function mapSchedule(row: ScheduleRow): ProjectSchedule {
       return {};
     }
   };
+  const parseCheckInItems = (value: string): ProjectSchedule["checkInItems"] => {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.flatMap((item) => {
+        if (!item || typeof item !== "object") return [];
+        const candidate = item as Record<string, unknown>;
+        if (
+          typeof candidate.id !== "string"
+          || typeof candidate.nodeTitle !== "string"
+          || (candidate.nodeId !== null && typeof candidate.nodeId !== "string")
+          || (candidate.result !== null && candidate.result !== "completed" && candidate.result !== "missed")
+          || (candidate.recordedAt !== null && typeof candidate.recordedAt !== "string")
+        ) return [];
+        return [{
+          id: candidate.id,
+          nodeId: candidate.nodeId,
+          nodeTitle: candidate.nodeTitle,
+          result: candidate.result,
+          recordedAt: candidate.recordedAt
+        } as ProjectSchedule["checkInItems"][number]];
+      });
+    } catch {
+      return [];
+    }
+  };
   return {
     id: row.id,
     projectId: row.project_id,
     projectName: row.project_name,
     projectColor: row.project_color,
     projectType: row.project_type,
+    recurrenceTrackingMode: row.recurrence_tracking_mode,
     projectCurrentProgress: Number(row.project_current_progress),
     workNodeId: row.work_node_id,
     workNodeTitle: row.work_node_title,
@@ -95,6 +136,7 @@ function mapSchedule(row: ScheduleRow): ProjectSchedule {
     targetNodeIds: parseIds(row.target_node_ids),
     actualNodeIds: parseIds(row.actual_node_ids),
     actualNodeStatuses: parseStatuses(row.actual_node_statuses),
+    checkInItems: parseCheckInItems(row.checkin_items),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -104,6 +146,7 @@ export const projectScheduleRepository = {
   async listRange(startDate: string, endDate: string): Promise<ProjectSchedule[]> {
     try {
       const db = await getDatabase();
+      const generationEnd = endDate > todayKey() ? endDate : todayKey();
       const recurring = await db.select<Array<{
         id: string;
         recurrence_kind: "weekly" | "monthly" | "interval";
@@ -119,7 +162,7 @@ export const projectScheduleRepository = {
            AND archived_at IS NULL AND recurrence_kind IS NOT NULL
            AND recurrence_value IS NOT NULL AND recurrence_start_date IS NOT NULL
            AND recurrence_start_date <= $1`,
-        [endDate]
+        [generationEnd]
       );
       const occurrences: Array<{ projectId: string; date: string }> = [];
       for (const project of recurring) {
@@ -130,7 +173,8 @@ export const projectScheduleRepository = {
           startDate: project.recurrence_start_date,
           endDate: project.recurrence_end_date,
           count: project.recurrence_count === null ? null : Number(project.recurrence_count)
-        }, startDate, endDate).map((date) => ({ projectId: project.id, date })));
+        }, project.recurrence_start_date, generationEnd)
+          .map((date) => ({ projectId: project.id, date })));
       }
       if (occurrences.length > 0) {
         const timestamp = new Date().toISOString();
@@ -250,6 +294,23 @@ export const projectScheduleRepository = {
       );
     } catch (error) {
       throw new AppError("提交实际进度失败。请确认安排日期不是未来日期。", error);
+    }
+  },
+
+  async submitCheckIns(
+    id: string,
+    results: Record<string, CheckInResult | null>
+  ): Promise<void> {
+    try {
+      const db = await getDatabase();
+      await db.execute(
+        `INSERT INTO schedule_checkin_submission_requests
+           (id, schedule_id, results_json, submitted_at)
+         VALUES ($1, $2, $3, $4)`,
+        [crypto.randomUUID(), id, JSON.stringify(results), new Date().toISOString()]
+      );
+    } catch (error) {
+      throw new AppError("提交打卡结果失败。请确认安排日期不是未来日期。", error);
     }
   },
 

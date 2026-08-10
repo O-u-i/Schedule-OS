@@ -11,6 +11,7 @@ function schedule(index: number): ProjectSchedule {
     projectName: `项目${index}`,
     projectColor: "#3778d4",
     projectType: "long_term",
+    recurrenceTrackingMode: "node",
     projectCurrentProgress: 0,
     workNodeId: null,
     workNodeTitle: null,
@@ -26,6 +27,7 @@ function schedule(index: number): ProjectSchedule {
     targetNodeIds: [`node-${index}`],
     actualNodeIds: [],
     actualNodeStatuses: {},
+    checkInItems: [],
     createdAt: "2026-07-01T00:00:00.000Z",
     updatedAt: "2026-07-01T00:00:00.000Z"
   };

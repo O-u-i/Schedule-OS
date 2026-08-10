@@ -21,6 +21,7 @@ const project: Project = {
   recurrenceStartDate: null,
   recurrenceEndDate: null,
   recurrenceCount: null,
+  recurrenceTrackingMode: "node",
   scheduledDays: 0,
   submittedDays: 0,
   averageActualIncrease: null,

@@ -11,6 +11,7 @@ const repository = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   submitActual: vi.fn(),
+  submitCheckIns: vi.fn(),
   cancel: vi.fn(),
   reactivate: vi.fn(),
   resetProjectProgress: vi.fn()
@@ -100,6 +101,26 @@ describe("schedule service", () => {
     );
   });
 
+  it("creates a checkin schedule without requiring target nodes", async () => {
+    repository.findByProjectDate.mockResolvedValue(null);
+    repository.create.mockResolvedValue("checkin");
+    await expect(scheduleService.create({
+      projectId: "project",
+      recurrenceTrackingMode: "checkin",
+      scheduledDate: "2026-07-27",
+      startProgress: 25,
+      targetProgress: 90,
+      note: ""
+    })).resolves.toBe("checkin");
+    expect(repository.listProjectNodes).not.toHaveBeenCalled();
+    expect(repository.create).toHaveBeenCalledWith(expect.objectContaining({
+      startProgress: 25,
+      targetProgress: 25,
+      startNodeIds: [],
+      targetNodeIds: []
+    }));
+  });
+
   it("rejects actual progress for a future schedule", async () => {
     await expect(
       scheduleService.submitActual("schedule", "2026-07-28", {})
@@ -129,6 +150,29 @@ describe("schedule service", () => {
       { a: "not_started", b: "completed" }
     );
     expect(publishDataChanged).toHaveBeenCalledWith("progress", "schedule");
+  });
+
+  it("submits a complete three-state checkin snapshot", async () => {
+    repository.get.mockResolvedValue({
+      id: "schedule",
+      projectId: "project",
+      recurrenceTrackingMode: "checkin",
+      checkInItems: [
+        { id: "one", result: null },
+        { id: "two", result: null }
+      ]
+    });
+    repository.submitCheckIns.mockResolvedValue(undefined);
+    await scheduleService.submitCheckIns("schedule", "2026-07-27", {
+      one: "completed",
+      two: null
+    });
+    expect(repository.submitCheckIns).toHaveBeenCalledWith("schedule", {
+      one: "completed",
+      two: null
+    });
+    expect(publishDataChanged).toHaveBeenCalledWith("worktree", "project");
+    expect(publishDataChanged).toHaveBeenCalledWith("progress", "project");
   });
 
   it("recomputes and saves a planned schedule start snapshot", async () => {

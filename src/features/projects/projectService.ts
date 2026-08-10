@@ -1,9 +1,15 @@
 import { projectRepository } from "../../infrastructure/database/projectRepository";
+import { projectScheduleRepository } from "../../infrastructure/database/projectScheduleRepository";
 import { publishDataChanged } from "../../infrastructure/events/dataChangeBus";
+import { todayKey } from "../../shared/dates";
 import { normalizeProjectDraft, type ProjectDraft } from "./domain";
 
 export const projectService = {
-  list: projectRepository.list,
+  async list() {
+    const today = todayKey();
+    await projectScheduleRepository.listRange(today, today);
+    return projectRepository.list();
+  },
   listArchived: projectRepository.listArchived,
   get: projectRepository.get,
 

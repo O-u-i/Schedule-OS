@@ -15,7 +15,8 @@ describe("project domain", () => {
         recurrenceValue: null,
         recurrenceStartDate: null,
         recurrenceEndDate: null,
-        recurrenceCount: null
+        recurrenceCount: null,
+        recurrenceTrackingMode: "node"
       })
     ).toEqual({
       name: "长期项目",
@@ -28,7 +29,8 @@ describe("project domain", () => {
       recurrenceValue: null,
       recurrenceStartDate: null,
       recurrenceEndDate: null,
-      recurrenceCount: null
+      recurrenceCount: null,
+      recurrenceTrackingMode: "node"
     });
   });
 
@@ -45,7 +47,8 @@ describe("project domain", () => {
         recurrenceValue: null,
         recurrenceStartDate: null,
         recurrenceEndDate: null,
-        recurrenceCount: null
+        recurrenceCount: null,
+        recurrenceTrackingMode: "node"
       })
     ).toThrow("请输入项目名称");
   });
@@ -63,9 +66,36 @@ describe("project domain", () => {
         recurrenceValue: 1,
         recurrenceStartDate: "2026-07-01",
         recurrenceEndDate: "2026-12-31",
-        recurrenceCount: 12
+        recurrenceCount: 12,
+        recurrenceTrackingMode: "node"
       })
     ).toThrow("只能填写一个");
+  });
+
+  it("keeps checkin mode for recurring projects and resets long-term projects to node mode", () => {
+    const recurring = normalizeProjectDraft({
+      name: "每日阅读",
+      description: "",
+      status: "active",
+      color: "ocean",
+      customColor: "#3778d4",
+      projectType: "recurring",
+      recurrenceKind: "interval",
+      recurrenceValue: 1,
+      recurrenceStartDate: "2026-08-11",
+      recurrenceEndDate: null,
+      recurrenceCount: null,
+      recurrenceTrackingMode: "checkin"
+    });
+    expect(recurring.recurrenceTrackingMode).toBe("checkin");
+    expect(normalizeProjectDraft({
+      ...recurring,
+      projectType: "long_term",
+      recurrenceKind: null,
+      recurrenceValue: null,
+      recurrenceStartDate: null,
+      recurrenceTrackingMode: "checkin"
+    }).recurrenceTrackingMode).toBe("node");
   });
 
   it("offers 18 unique custom color presets without extending the legacy enum", () => {
