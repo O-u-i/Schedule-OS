@@ -31,3 +31,11 @@
 - 禁止 `del /s`、`rd /s`、`rmdir /s`、`Remove-Item -Recurse` 和 `rm -rf`。
 - 每次只能删除一个经过确认的明确文件路径。
 - 若确实需要批量删除，停止操作并请项目负责人手动处理。
+
+### Cargo 构建缓存清理例外
+
+- 唯一允许的批量清理例外是使用 Cargo 官方命令清理本仓库可再生的 Rust/Tauri 构建产物：`cargo clean --manifest-path src-tauri/Cargo.toml`。不得使用文件系统递归删除命令代替它。
+- 执行前必须确认当前目录是本仓库根目录，`src-tauri/Cargo.toml` 存在，`src-tauri/target/` 已被 `.gitignore` 排除，并且没有正在运行的 Cargo、Rust、Tauri 构建进程。
+- 执行前必须检查 `src-tauri/target/release/bundle/`。如需保留安装包，先逐个复制到项目负责人明确指定、且位于 `src-tauri/target/` 之外的位置；未取得目标位置确认时不得开始清理。
+- 该例外只适用于 `src-tauri/target/`。不得删除或改动 `src/`、`src-tauri/src/`、`src-tauri/migrations/`、测试、脚本、图标与资源、`Cargo.toml`、`Cargo.lock`、`package.json`、包管理器锁文件、Tauri/Vite/TypeScript 配置、`.git/`、本地数据库或任何用户数据。
+- 清理后必须运行 `git status --short`，确认没有已跟踪文件被删除或修改，并确认上述开发必需路径仍然存在。若检查结果异常，立即停止，不得继续构建或尝试删除其他内容。
