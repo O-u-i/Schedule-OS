@@ -7,3 +7,26 @@ src-tauri/target/
 .idea/
 .vscode/
 
+
+AGENTS.md
+CLAUDE.md
+.agents/
+.codex/
+agents/
+.scratch/
+docs/agents/
+local/
+runs/
+private/
+personal/
+artifacts/
+backups/
+*.sqlite*
+*.db
+*.zip
+.env
+.env.*
+!.env.example
+*.local.*
+.mei/
+.mei-*
