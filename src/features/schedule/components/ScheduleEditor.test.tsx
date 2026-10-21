@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { Project } from "../../projects/domain";
@@ -82,6 +82,22 @@ const schedule: ProjectSchedule = {
 };
 
 describe("ScheduleEditor checkin mode", () => {
+  it("exposes each check-in selection to assistive technology without recording it", async () => {
+    const user = userEvent.setup();
+    render(<ScheduleEditor project={project} scheduledDate={schedule.scheduledDate} schedule={schedule} onClose={vi.fn()} onSaved={vi.fn()} />);
+    const reading = within(screen.getByRole("group", { name: "阅读打卡结果" }));
+    const exercise = within(screen.getByRole("group", { name: "运动打卡结果" }));
+    expect(reading.getByRole("button", { name: "未记录", pressed: true })).toBeInTheDocument();
+    await user.click(reading.getByRole("button", { name: "该日已完成" }));
+    expect(reading.getByRole("button", { name: "该日已完成", pressed: true })).toBeInTheDocument();
+    expect(reading.getByRole("button", { name: "未记录", pressed: false })).toBeInTheDocument();
+    expect(exercise.getByRole("button", { name: "未记录", pressed: true })).toBeInTheDocument();
+    await user.click(reading.getByRole("button", { name: "该日未完成" }));
+    expect(reading.getByRole("button", { name: "该日未完成", pressed: true })).toBeInTheDocument();
+    await user.click(reading.getByRole("button", { name: "未记录" }));
+    expect(reading.getByRole("button", { name: "未记录", pressed: true })).toBeInTheDocument();
+    expect(scheduleService.submitCheckIns).not.toHaveBeenCalled();
+  });
   it("shows three-state checkins instead of node milestone controls", async () => {
     const user = userEvent.setup();
     const onSaved = vi.fn();

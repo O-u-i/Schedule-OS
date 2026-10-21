@@ -51,6 +51,12 @@ export interface WorkNode {
   metadata: Record<string, unknown>;
   scheduleEntryId: string | null;
   scheduledDate: string | null;
+  parentId?: string | null;
+  plannedStart?: string | null;
+  plannedEnd?: string | null;
+  estimateMinutes?: number | null;
+  acceptanceCriteria?: string;
+  hasPlanningReferences?: boolean;
   createdAt: string;
   updatedAt: string;
 }

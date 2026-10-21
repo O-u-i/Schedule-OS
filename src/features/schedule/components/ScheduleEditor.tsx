@@ -1,3 +1,4 @@
+import { useI18n } from "../../../shared/i18n";
 import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
 import type { Project } from "../../projects/domain";
 import { Modal } from "../../../shared/components/Modal";
@@ -24,6 +25,7 @@ export function ScheduleEditor({
   onClose,
   onSaved
 }: ScheduleEditorProps) {
+  const { t, locale } = useI18n();
   const inheritedStartNodeIds = schedule?.status !== "submitted"
     ? suggestedStartNodeIds ?? schedule?.startNodeIds ?? []
     : schedule?.startNodeIds ?? suggestedStartNodeIds ?? [];
@@ -131,7 +133,7 @@ export function ScheduleEditor({
   };
 
   const cancelSchedule = async () => {
-    if (!schedule || !window.confirm("确定取消这条安排吗？历史进度记录会保留。")) return;
+    if (!schedule || !window.confirm(t("确定取消这条安排吗？历史进度记录会保留。"))) return;
     setBusy("cancel");
     setError("");
     try {
@@ -167,7 +169,7 @@ export function ScheduleEditor({
   };
 
   const resetProgress = async () => {
-    if (!window.confirm("将该项目全部工作树节点设为“未开始”，并把项目进度清零？历史安排会保留。")) return;
+    if (!window.confirm(t("将该项目全部工作树节点设为“未开始”，并把项目进度清零？历史安排会保留。"))) return;
     setBusy("reset");
     setError("");
     try {
@@ -182,7 +184,7 @@ export function ScheduleEditor({
   };
 
   return (
-    <Modal title={schedule ? "安排详情" : isCheckInMode ? "创建打卡安排" : "设置阶段目标"} onClose={onClose}>
+    <Modal title={schedule ? t("安排详情") : isCheckInMode ? t("创建打卡安排") : t("设置阶段目标")} onClose={onClose}>
       <form className="form" onSubmit={save}>
         <div
           className={`schedule-editor__project project-card--${project.color}`}
@@ -191,23 +193,22 @@ export function ScheduleEditor({
           <span className={`project-dot project-dot--${project.color}`} />
           <div>
             <strong>{project.name}</strong>
-            <span>{formatChineseDate(scheduledDate, true)}</span>
+            <span>{formatChineseDate(scheduledDate, true, locale)}</span>
           </div>
-          <b>{isCheckInMode ? "累计打卡率" : "当前"} {project.currentProgress}%</b>
+          <b>{isCheckInMode ? t("累计打卡率") : t("当前")} {project.currentProgress}%</b>
         </div>
         {!isCheckInMode && schedule?.status !== "submitted" && (
           <div className="schedule-inheritance-note">
-            起始位置取该日期之前最近一次已提交安排的完整完成节点快照；前序结果变化后会在打开或保存时重新推导。
-          </div>
+            {t("起始位置取该日期之前最近一次已提交安排的完整完成节点快照；前序结果变化后会在打开或保存时重新推导。")}</div>
         )}
         {!isCheckInMode && <div className="node-milestone-summary">
-          <div><span>起始位置</span><strong>{startCount} / {nodes.length} 节点</strong></div>
-          <div><span>目标位置</span><strong>{targetPosition} / {nodes.length} 节点</strong></div>
-          {schedule && <div><span>实际位置</span><strong>{actualPosition} / {nodes.length} 节点</strong></div>}
+          <div><span>{t("起始位置")}</span><strong>{startCount} / {nodes.length} {t(" 节点")}</strong></div>
+          <div><span>{t("目标位置")}</span><strong>{targetPosition} / {nodes.length} {t(" 节点")}</strong></div>
+          {schedule && <div><span>{t("实际位置")}</span><strong>{actualPosition} / {nodes.length} {t(" 节点")}</strong></div>}
         </div>}
         {!isCheckInMode && <fieldset className="node-checklist" disabled={schedule?.status === "submitted"}>
-          <legend>今日目标节点（可多选，支持并行分支）</legend>
-          {nodes.length === 0 && <p>工作树还没有可安排节点，请先在工作树创建节点。</p>}
+          <legend>{t("今日目标节点（可多选，支持并行分支）")}</legend>
+          {nodes.length === 0 && <p>{t("工作树还没有可安排节点，请先在工作树创建节点。")}</p>}
           {nodes.map((node) => (
             <label key={node.id}>
               <input
@@ -221,20 +222,20 @@ export function ScheduleEditor({
               <span>{node.title}</span>
               <small>
                 {startNodeIds.includes(node.id)
-                  ? "起始时已完成"
-                  : node.isOptional ? "可选" : "待推进"}
+                  ? t("起始时已完成")
+                  : node.isOptional ? t("可选") : t("待推进")}
               </small>
             </label>
           ))}
         </fieldset>}
         {!isCheckInMode && <label className="field field--full">
-          <span>备注</span>
+          <span>{t("备注")}</span>
           <textarea
             rows={3}
             value={draft.note}
             disabled={schedule?.status === "submitted"}
             onChange={(event) => setDraft({ ...draft, note: event.target.value })}
-            placeholder="这一天准备推进到什么程度？"
+            placeholder={t("这一天准备推进到什么程度？")}
           />
         </label>}
 
@@ -242,11 +243,11 @@ export function ScheduleEditor({
           <section className="actual-node-submit checkin-submit">
             <div className="actual-node-submit__heading">
               <div>
-                <strong>{scheduledDate === todayKey() ? "今天是否打卡完成" : "该日是否打卡完成"}</strong>
+                <strong>{scheduledDate === todayKey() ? t("今天是否打卡完成") : t("该日是否打卡完成")}</strong>
                 <span>
                   {canSubmit
-                    ? "逐项记录完成、未完成或保留未记录；所有到期项都会计入累计打卡率。"
-                    : "未来日期暂时不能提交打卡结果。"}
+                    ? t("逐项记录完成、未完成或保留未记录；所有到期项都会计入累计打卡率。")
+                    : t("未来日期暂时不能提交打卡结果。")}
                 </span>
               </div>
               <button
@@ -255,26 +256,27 @@ export function ScheduleEditor({
                 disabled={!canSubmit || schedule.checkInItems.length === 0 || Boolean(busy)}
                 onClick={() => void submitCheckIns()}
               >
-                {busy === "checkin" ? "提交中…" : schedule.status === "submitted" ? "更新打卡" : "保存打卡"}
+                {busy === "checkin" ? t("提交中…") : schedule.status === "submitted" ? t("更新打卡") : t("保存打卡")}
               </button>
             </div>
             {schedule.checkInItems.length === 0 ? (
-              <p className="checkin-empty">工作树还没有打卡节点，请先创建需要定时打卡的节点。</p>
+              <p className="checkin-empty">{t("工作树还没有打卡节点，请先创建需要定时打卡的节点。")}</p>
             ) : (
               <fieldset className="checkin-list" disabled={!canSubmit || Boolean(busy)}>
                 {schedule.checkInItems.map((item) => (
                   <div key={item.id} className="checkin-row">
                     <span>{item.nodeTitle}</span>
-                    <div className="checkin-result-options" role="group" aria-label={`${item.nodeTitle}打卡结果`}>
+                    <div className="checkin-result-options" role="group" aria-label={t("{value0}打卡结果", { value0: String(item.nodeTitle) })}>
                       {([
-                        [null, "未记录"],
-                        ["completed", scheduledDate === todayKey() ? "今天已完成" : "该日已完成"],
-                        ["missed", scheduledDate === todayKey() ? "今天未完成" : "该日未完成"]
+                        [null, t("未记录")],
+                        ["completed", scheduledDate === todayKey() ? t("今天已完成") : t("该日已完成")],
+                        ["missed", scheduledDate === todayKey() ? t("今天未完成") : t("该日未完成")]
                       ] as const).map(([value, label]) => (
                         <button
                           key={value ?? "unrecorded"}
                           type="button"
                           className={checkInResults[item.id] === value ? "is-selected" : ""}
+                          aria-pressed={checkInResults[item.id] === value}
                           onClick={() => setCheckInResults({ ...checkInResults, [item.id]: value })}
                         >
                           {label}
@@ -289,41 +291,40 @@ export function ScheduleEditor({
         )}
         {isCheckInMode && !schedule && (
           <div className="schedule-inheritance-note">
-            将在这一天创建包含当前 {nodes.length} 个打卡节点的安排；创建后即可记录各节点是否完成。
-          </div>
+            {t("将在这一天创建包含当前")}{nodes.length} {t("个打卡节点的安排；创建后即可记录各节点是否完成。")}</div>
         )}
 
         {schedule && !isCheckInMode && (
           <section className="actual-node-submit">
             <div className="actual-node-submit__heading">
-              <div><strong>今日结束时节点状态</strong><span>{canSubmit ? "这里与工作树双向同步，可设置未开始、进行中、已完成等状态。" : "到安排日期当天才能提交。"}</span></div>
+              <div><strong>{t("今日结束时节点状态")}</strong><span>{canSubmit ? t("这里与工作树双向同步，可设置未开始、进行中、已完成等状态。") : t("到安排日期当天才能提交。")}</span></div>
               <button
                 type="button"
                 className="button button--primary"
                 disabled={!canSubmit || Boolean(busy)}
                 onClick={() => void submitActual()}
               >
-                {busy === "actual" ? "提交中…" : schedule.status === "submitted" ? "更新节点状态" : "提交节点状态"}
+                {busy === "actual" ? t("提交中…") : schedule.status === "submitted" ? t("更新节点状态") : t("提交节点状态")}
               </button>
             </div>
             <fieldset className="node-checklist" disabled={!canSubmit}>
               {nodes.map((node) => (
                 <label key={node.id} className="node-status-row">
                   <span>{node.title}</span>
-                  <small>{targetNodeIds.includes(node.id) ? "今日目标" : "非今日目标"}</small>
+                  <small>{targetNodeIds.includes(node.id) ? t("今日目标") : t("非今日目标")}</small>
                   <select
                     value={actualNodeStatuses[node.id] ?? node.status}
                     onChange={(event) => setActualNodeStatuses({
                       ...actualNodeStatuses,
                       [node.id]: event.target.value as WorkNodeStatus
                     })}
-                    aria-label={`${node.title}状态`}
+                    aria-label={t("{value0}状态", { value0: String(node.title) })}
                   >
-                    <option value="not_started">未开始</option>
-                    <option value="in_progress">进行中</option>
-                    <option value="completed">已完成</option>
-                    <option value="blocked">阻塞</option>
-                    <option value="skipped">已跳过</option>
+                    <option value="not_started">{t("未开始")}</option>
+                    <option value="in_progress">{t("进行中")}</option>
+                    <option value="completed">{t("已完成")}</option>
+                    <option value="blocked">{t("阻塞")}</option>
+                    <option value="skipped">{t("已跳过")}</option>
                   </select>
                 </label>
               ))}
@@ -331,7 +332,7 @@ export function ScheduleEditor({
           </section>
         )}
 
-        {error && <div className="form-error" role="alert">{error}</div>}
+        {error && <div className="form-error" role="alert">{t(error)}</div>}
         <footer className="form__actions form__actions--spread">
           <div className="button-row">
             {!isCheckInMode && <button
@@ -340,7 +341,7 @@ export function ScheduleEditor({
               disabled={Boolean(busy)}
               onClick={() => void resetProgress()}
             >
-              {busy === "reset" ? "正在清零…" : "项目进度一键清零"}
+              {busy === "reset" ? t("正在清零…") : t("项目进度一键清零")}
             </button>}
             {schedule && schedule.status !== "cancelled" && (
               <button
@@ -349,25 +350,24 @@ export function ScheduleEditor({
                 disabled={Boolean(busy)}
                 onClick={() => void cancelSchedule()}
               >
-                取消安排
-              </button>
+                {t("取消安排")}</button>
             )}
           </div>
           <div className="button-row">
-            <button type="button" className="button button--ghost" onClick={onClose}>关闭</button>
+            <button type="button" className="button button--ghost" onClick={onClose}>{t("关闭")}</button>
             {!isCheckInMode && schedule?.status !== "submitted" && schedule?.status !== "cancelled" && (
               <button type="submit" className="button button--primary" disabled={Boolean(busy)}>
-                {busy === "save" ? "保存中…" : "保存安排"}
+                {busy === "save" ? t("保存中…") : t("保存安排")}
               </button>
             )}
             {isCheckInMode && !schedule && (
               <button type="submit" className="button button--primary" disabled={Boolean(busy)}>
-                {busy === "save" ? "创建中…" : "创建打卡安排"}
+                {busy === "save" ? t("创建中…") : t("创建打卡安排")}
               </button>
             )}
             {schedule?.status === "cancelled" && (
               <button type="button" className="button button--primary" disabled={Boolean(busy)} onClick={() => void reactivate()}>
-                {busy === "reactivate" ? "恢复中…" : "恢复这条安排"}
+                {busy === "reactivate" ? t("恢复中…") : t("恢复这条安排")}
               </button>
             )}
           </div>

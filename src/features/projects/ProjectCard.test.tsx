@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { Project } from "./domain";
 import { ProjectCard } from "./ProjectCard";
+import { I18nProvider } from "../../shared/i18n";
 
 const project: Project = {
   id: "p",
@@ -34,6 +35,16 @@ const project: Project = {
 };
 
 describe("ProjectCard details", () => {
+  it("shows only English fixed copy and dates without translating project data", async () => {
+    localStorage.setItem("scheduleos.locale", "en");
+    try {
+      const { container } = render(<I18nProvider><ProjectCard project={{ ...project, nextScheduleDate: "2032-02-29" }} animationsEnabled={false} onEdit={vi.fn()} onArrange={vi.fn()} onHistory={vi.fn()} onResetProgress={vi.fn()} onPointerDragStart={vi.fn()} /></I18nProvider>);
+      await userEvent.click(screen.getByRole("button", { name: project.name }));
+      expect(screen.getByRole("button", { name: "Schedule a date" })).toBeInTheDocument();
+      expect(screen.getByText(project.description)).toBeInTheDocument();
+      expect(container.textContent?.replaceAll(project.name, "").replaceAll(project.description, "")).not.toMatch(/[\u3400-\u9fff]/);
+    } finally { localStorage.clear(); }
+  });
   it("does not expand on hover and toggles by click or keyboard", async () => {
     const user = userEvent.setup();
     render(
@@ -48,6 +59,8 @@ describe("ProjectCard details", () => {
       />
     );
     const card = screen.getByRole("button", { name: /点击查看详情/ });
+    expect(card.closest("article")).not.toHaveAttribute("role", "button");
+    expect(screen.queryByRole("button", { name: "安排到日期" })).not.toBeInTheDocument();
     await user.hover(card);
     expect(card).toHaveAttribute("aria-expanded", "false");
     await user.click(card);

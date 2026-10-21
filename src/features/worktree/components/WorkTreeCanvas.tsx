@@ -1,8 +1,8 @@
+import { useI18n } from "../../../shared/i18n";
 import {
   applyNodeChanges,
   Background,
   BackgroundVariant,
-  Controls,
   MarkerType,
   MiniMap,
   ReactFlow,
@@ -11,18 +11,22 @@ import {
   type Edge,
   type NodeChange
 } from "@xyflow/react";
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { WorkEdge, WorkNode } from "../types";
+import { useCanvasInteraction, useCanvasAriaLabels } from "../useCanvasInteraction";
+import { CanvasContextMenu, CanvasToolbar, CanvasZoomControls } from "./CanvasChrome";
 import { WorkNodeCard, type WorkFlowNode } from "./WorkNodeCard";
+import { WorkspaceIcon } from "./WorkspaceIcon";
+import "./canvas.css";
 
 const nodeTypes = { workNode: WorkNodeCard };
 const edgeColors: Record<WorkEdge["relationType"], string> = {
-  dependency: "#e55353",
-  sequence: "#64748b",
-  parallel: "#7c3aed",
-  optional: "#d97706",
-  merge: "#059669",
-  reference: "#94a3b8"
+  dependency: "#b75a48",
+  sequence: "#677681",
+  parallel: "#71608c",
+  optional: "#a3762b",
+  merge: "#367765",
+  reference: "#88969b"
 };
 
 interface Props {
@@ -51,31 +55,17 @@ interface Props {
 }
 
 export function WorkTreeCanvas(props: Props) {
+  const { t } = useI18n();
+  const ariaLabelConfig = useCanvasAriaLabels();
   const reactFlow = useReactFlow<WorkFlowNode, Edge>();
   const [flowNodes, setFlowNodes] = useState<WorkFlowNode[]>([]);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
-  const [shiftPressed, setShiftPressed] = useState(false);
+  const interaction = useCanvasInteraction();
+  const panning = interaction.panning;
+  const closeMenu = useCallback(() => setMenu(null), []);
   const canvasRef = useRef<HTMLDivElement>(null);
   const selectedNodeId = useRef(props.selectedNodeId);
   selectedNodeId.current = props.selectedNodeId;
-
-  useEffect(() => {
-    const keyDown = (event: KeyboardEvent) => {
-      if (event.key === "Shift") setShiftPressed(true);
-    };
-    const keyUp = (event: KeyboardEvent) => {
-      if (event.key === "Shift") setShiftPressed(false);
-    };
-    const blur = () => setShiftPressed(false);
-    window.addEventListener("keydown", keyDown);
-    window.addEventListener("keyup", keyUp);
-    window.addEventListener("blur", blur);
-    return () => {
-      window.removeEventListener("keydown", keyDown);
-      window.removeEventListener("keyup", keyUp);
-      window.removeEventListener("blur", blur);
-    };
-  }, []);
 
   useEffect(() => {
     setFlowNodes(
@@ -83,12 +73,12 @@ export function WorkTreeCanvas(props: Props) {
         id: node.id,
         type: "workNode",
         position: { x: node.positionX, y: node.positionY },
-        data: { node },
+        data: { node, editable: !props.locked && !panning },
         selected: node.id === selectedNodeId.current,
         style: { width: node.width, height: node.height }
       }))
     );
-  }, [props.nodes]);
+  }, [props.nodes, props.locked, panning]);
 
   useEffect(() => {
     setFlowNodes((current) =>
@@ -97,31 +87,38 @@ export function WorkTreeCanvas(props: Props) {
   }, [props.selectedNodeId]);
 
   const flowEdges = useMemo<Edge[]>(
-    () =>
-      props.edges.map((edge) => ({
+    () => {
+      const titles = new Map(props.nodes.map((node) => [node.id, node.title]));
+      return props.edges.map((edge) => ({
         id: edge.id,
         source: edge.sourceNodeId,
         target: edge.targetNodeId,
-        label: edge.label || {
+        ariaLabel: t("关系：{source} → {target}", { source: titles.get(edge.sourceNodeId) ?? edge.sourceNodeId, target: titles.get(edge.targetNodeId) ?? edge.targetNodeId }),
+        label: edge.label || t({
           dependency: "依赖",
           sequence: "顺序",
           parallel: "并行",
           optional: "可选",
           merge: "汇合",
           reference: "参考"
-        }[edge.relationType],
+        }[edge.relationType]),
         markerEnd: { type: MarkerType.ArrowClosed, color: edgeColors[edge.relationType] },
-        animated: edge.relationType === "parallel",
+        animated: false,
+        labelStyle: { fill: "var(--canvas-muted)", fontSize: 12, fontWeight: 500 },
+        labelBgStyle: { fill: "var(--canvas-paper)", fillOpacity: 0.95 },
+        labelBgPadding: [6, 4] as [number, number],
+        labelBgBorderRadius: 4,
         style: {
-          stroke: edgeColors[edge.relationType],
+          stroke: edgeColors[edge.relationType], strokeWidth: 1.6,
           strokeDasharray: edge.relationType === "reference" ? "6 5" : undefined
         }
-      })),
-    [props.edges]
+      }));
+    },
+    [props.edges, props.nodes, t]
   );
 
   const changes = (items: NodeChange<WorkFlowNode>[]) => {
-    if (props.locked) return;
+    if (props.locked || panning) return;
     setFlowNodes((current) => applyNodeChanges(items, current));
     for (const item of items) {
       if (
@@ -135,7 +132,7 @@ export function WorkTreeCanvas(props: Props) {
   };
 
   const paneDoubleClick = (event: MouseEvent) => {
-    if (props.locked) return;
+    if (props.locked || panning) return;
     const position = reactFlow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
     void props.onCreateNode(position.x, position.y);
   };
@@ -153,7 +150,7 @@ export function WorkTreeCanvas(props: Props) {
 
   return (
     <div
-      className="worktree-canvas"
+      className={`worktree-canvas canvas-surface ${panning ? "is-panning" : ""} ${props.locked ? "is-locked" : ""}`}
       ref={canvasRef}
       onClick={() => setMenu(null)}
       onDoubleClick={(event) => {
@@ -162,84 +159,96 @@ export function WorkTreeCanvas(props: Props) {
         }
       }}
     >
-      <div className="worktree-toolbar" role="toolbar" aria-label="工作树工具">
-        <button title="在当前画布中心新建节点" aria-label="新建节点" disabled={props.locked} onClick={createAtViewportCenter}>＋ 节点</button>
-        <button title="撤销 Ctrl+Z" aria-label="撤销" disabled={!props.canUndo} onClick={() => void props.onUndo()}>↶</button>
-        <button title="重做 Ctrl+Shift+Z" aria-label="重做" disabled={!props.canRedo} onClick={() => void props.onRedo()}>↷</button>
-        <button title="自动布局" aria-label="自动布局" disabled={props.locked} onClick={() => void props.onAutoLayout()}>自动布局</button>
-        <button title="适应画布" aria-label="适应画布" onClick={() => void reactFlow.fitView({ padding: 0.25 })}>居中</button>
+      <CanvasToolbar label={t("工作树工具")}  locked={props.locked} panMode={interaction.panMode} onPanMode={interaction.setPanMode} showMiniMap={interaction.showMiniMap} onMiniMap={interaction.setShowMiniMap}>
+        <button title={t("在当前画布中心新建节点")}  aria-label={t("新建节点")}  disabled={props.locked} onClick={createAtViewportCenter}>{t("＋ 节点")}</button>
+        <button title={t("撤销 Ctrl+Z")}  aria-label={t("撤销")}  disabled={props.locked || !props.canUndo} onClick={() => void props.onUndo()}><WorkspaceIcon name="undo" /></button>
+        <button title={t("重做 Ctrl+Shift+Z")}  aria-label={t("重做")}  disabled={props.locked || !props.canRedo} onClick={() => void props.onRedo()}><WorkspaceIcon name="redo" /></button>
+        <button title={t("自动布局")}  aria-label={t("自动布局")}  disabled={props.locked} onClick={() => void props.onAutoLayout()}>{t("自动布局")}</button>
+        <button title={t("把所有节点放入可见区域")}  aria-label={t("适应画布")}  disabled={props.locked || props.nodes.length === 0} onClick={() => void reactFlow.fitView({ padding: 0.25 })}>{t("适应画布")}</button>
         <button
-          title={props.locked ? "解除画布锁定" : "锁定节点、缩放和画布位置"}
+          title={t(props.locked ? "解除画布锁定" : "锁定节点、缩放和画布位置")}
           aria-pressed={props.locked}
           onClick={() => void props.onLockChange(!props.locked)}
         >
-          {props.locked ? "🔒 已锁定" : "🔓 锁定"}
+          {t(props.locked ? "已锁定" : "锁定")}
         </button>
         <button
-          title="把当前位置和缩放设为归位点"
+          title={t("把当前位置和缩放设为归位点")}
           disabled={props.locked}
           onClick={() => void props.onSetHome(reactFlow.getViewport())}
         >
-          设为归位点
+          {t("设为归位点")}
         </button>
         <button
-          title="回到保存的归位点"
-          onClick={() => void reactFlow.setViewport(props.homeViewport, { duration: 280 })}
+          title={t("回到保存的归位点")}
+          disabled={props.locked}
+          onClick={() => void reactFlow.setViewport(props.homeViewport, { duration: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 280 })}
         >
-          归位
+          {t("归位")}
         </button>
-        <span className={`worktree-toolbar__hint ${shiftPressed ? "is-active" : ""}`}>
-          {shiftPressed ? "Shift 拖动画布" : "按住 Shift 拖动"}
-        </span>
-      </div>
+      </CanvasToolbar>
       <ReactFlow<WorkFlowNode, Edge>
         nodes={flowNodes}
         edges={flowEdges}
         nodeTypes={nodeTypes}
         onNodesChange={changes}
-        onNodeClick={(_, node) => !props.locked && props.onSelectNode(node.id)}
-        onEdgeClick={(_, edge) => !props.locked && props.onSelectEdge(edge.id)}
+        onNodeClick={(_, node) => !panning && props.onSelectNode(node.id)}
+        onEdgeClick={(_, edge) => !panning && props.onSelectEdge(edge.id)}
         onPaneClick={() => {
           props.onSelectNode(null);
-          props.onSelectEdge(null);
         }}
-        onNodeDragStop={(_, node) => !props.locked && void props.onMoveNode(node.id, node.position.x, node.position.y)}
+        onNodeDragStop={(_, node) => !props.locked && !panning && void props.onMoveNode(node.id, node.position.x, node.position.y)}
         onConnect={(connection) => {
-          if (!props.locked && connection.source && connection.target) void props.onConnect(connection);
+          if (!props.locked && !panning && connection.source && connection.target) void props.onConnect(connection);
         }}
         onNodeContextMenu={(event, node) => {
-          if (props.locked) return;
+          if (props.locked || panning) return;
           event.preventDefault();
           props.onSelectNode(node.id);
           setMenu({ id: node.id, x: event.clientX, y: event.clientY });
         }}
-        onMoveEnd={(_, viewport) => void props.onViewport(viewport.x, viewport.y, viewport.zoom)}
+        onMoveEnd={(_, viewport) => !props.locked && void props.onViewport(viewport.x, viewport.y, viewport.zoom)}
         defaultViewport={props.initialViewport}
         minZoom={0.2}
         maxZoom={2.5}
         autoPanOnNodeDrag={false}
         multiSelectionKeyCode={["Control", "Meta"]}
         deleteKeyCode={null}
-        selectionOnDrag={!props.locked && !shiftPressed}
-        panOnDrag={!props.locked && (shiftPressed ? [0, 1, 2] : [1, 2])}
-        nodesDraggable={!props.locked && !shiftPressed}
-        nodesConnectable={!props.locked}
-        elementsSelectable={!props.locked && !shiftPressed}
+        selectionOnDrag={!props.locked && !panning}
+        panOnDrag={!props.locked && (panning ? [0, 1, 2] : [1, 2])}
+        nodesDraggable={!props.locked && !panning}
+        nodesConnectable={!props.locked && !panning}
+        elementsSelectable={!panning}
         zoomOnScroll={!props.locked}
         zoomOnPinch={!props.locked}
-        zoomOnDoubleClick={!props.locked}
+        zoomOnDoubleClick={false}
+        ariaLabelConfig={ariaLabelConfig}
         defaultEdgeOptions={{ type: "smoothstep" }}
-        connectionLineStyle={{ stroke: "#4f46e5", strokeWidth: 2 }}
+        connectionLineStyle={{ stroke: "#367765", strokeWidth: 2 }}
       >
-        <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
-        <Controls showInteractive={false} />
-        <MiniMap pannable={!props.locked} zoomable={!props.locked} nodeColor="#7c85f6" />
+        <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--canvas-grid)" />
+        {!props.locked && <CanvasZoomControls />}
+        {interaction.showMiniMap && <MiniMap style={{ right: 60, width: 150, height: 100 }} pannable={!props.locked} zoomable={!props.locked} nodeColor={(node) => {
+          const item = (node.data as { node: WorkNode }).node;
+          return item.nodeType === "container" ? "#b7bfc0" : item.status === "completed" ? "#367765" : item.status === "blocked" ? "#b75a48" : "#849694";
+        }} />}
       </ReactFlow>
+      {props.nodes.length === 0 && <div className="canvas-empty">
+        <div className="canvas-empty__diagram" aria-hidden="true"><i /><span /><i /></div>
+        <h2>{t("从一个清晰的行动开始")}</h2>
+        <p>{t("双击空白处创建节点，再把它们连接成完成路径。")}</p>
+        <button className="button" disabled={props.locked} onClick={createAtViewportCenter}>{t("新建第一个节点")}</button>
+      </div>}
+      <div className="canvas-caption" role="status">
+        <span>{t("{count} 个行动", { count: props.nodes.filter((node) => node.nodeType !== "container").length })}</span>
+        <span>{t("{count} 条关系", { count: props.edges.length })}</span>
+        <span>{t(props.locked ? "画布已锁定" : panning ? "漫游中" : "选择模式")}</span>
+      </div>
       {menu && (
-        <div className="worktree-context-menu" style={{ left: menu.x, top: menu.y }} role="menu" onClick={(event) => event.stopPropagation()}>
-          <button role="menuitem" onClick={() => { setMenu(null); void props.onDuplicateNode(menu.id); }}>复制节点</button>
-          <button role="menuitem" onClick={() => { setMenu(null); void props.onDeleteNode(menu.id); }}>删除节点</button>
-        </div>
+        <CanvasContextMenu x={menu.x} y={menu.y} onClose={closeMenu}>
+          <button role="menuitem" onClick={() => { setMenu(null); void props.onDuplicateNode(menu.id); }}>{t("复制节点")}</button>
+          <button role="menuitem" onClick={() => { setMenu(null); void props.onDeleteNode(menu.id); }}>{t("删除节点")}</button>
+        </CanvasContextMenu>
       )}
     </div>
   );

@@ -1,0 +1,897 @@
+use super::*;
+#[test]
+fn repeated_recurring_generation_preserves_revision_but_new_occurrences_still_count() {
+    let db = database();
+    db.execute("INSERT INTO projects(id,name,description,project_type,recurrence_kind,recurrence_value,recurrence_start_date,recurrence_tracking_mode,created_at,updated_at) VALUES('repeat','Synthetic repeat','','recurring','interval',1,'2000-01-01','checkin','2000-01-01','2000-01-01')", []).unwrap();
+    db.execute("INSERT INTO work_nodes(id,tree_id,title,position_x,position_y,created_at,updated_at) SELECT 'repeat-node',id,'Synthetic check-in',0,0,'2000-01-01','2000-01-01' FROM work_trees WHERE project_id='repeat' AND view_key='default'", []).unwrap();
+    let occurrence = r#"[{"projectId":"repeat","date":"2000-01-01"}]"#;
+    let initial_revision = state(&db).unwrap().1;
+    db.execute("INSERT INTO recurring_schedule_generation_requests(id,occurrences_json,created_at) VALUES('first',?1,'2000-01-02')", [occurrence]).unwrap();
+    let before_state = state(&db).unwrap();
+    let before_projects = rows(&db, "SELECT * FROM projects ORDER BY id", &[]).unwrap();
+    let before_schedules = rows(&db, "SELECT * FROM project_schedules ORDER BY id", &[]).unwrap();
+    let before_items = rows(&db, "SELECT * FROM schedule_checkin_items ORDER BY id", &[]).unwrap();
+    assert!(before_state.1 > initial_revision, "new recurring materialization must count as a real change");
+    assert_eq!(before_schedules.len(), 1);
+    assert_eq!(before_items.len(), 1);
+    db.execute("INSERT INTO recurring_schedule_generation_requests(id,occurrences_json,created_at) VALUES('same',?1,'2000-01-03')", [occurrence]).unwrap();
+    assert_eq!(state(&db).unwrap(), before_state, "reading existing recurring dates must not stale a plan package");
+    assert_eq!(rows(&db, "SELECT * FROM projects ORDER BY id", &[]).unwrap(), before_projects);
+    assert_eq!(rows(&db, "SELECT * FROM project_schedules ORDER BY id", &[]).unwrap(), before_schedules);
+    assert_eq!(rows(&db, "SELECT * FROM schedule_checkin_items ORDER BY id", &[]).unwrap(), before_items);
+    db.execute("INSERT INTO recurring_schedule_generation_requests(id,occurrences_json,created_at) VALUES('new',?1,'2000-01-04')", [r#"[{"projectId":"repeat","date":"2000-01-02"}]"#]).unwrap();
+    assert!(state(&db).unwrap().1 > before_state.1, "real recurring materialization must invalidate stale previews");
+    assert_eq!(rows(&db, "SELECT * FROM project_schedules", &[]).unwrap().len(), 2);
+    assert_eq!(rows(&db, "SELECT * FROM schedule_checkin_items", &[]).unwrap().len(), 2);
+    let generated_revision = state(&db).unwrap().1;
+    let schedule_id = before_schedules[0]["id"].as_str().unwrap();
+    let item_id = before_items[0]["id"].as_str().unwrap();
+    let results = serde_json::to_string(&std::collections::BTreeMap::from([(item_id, "completed")])).unwrap();
+    db.execute("INSERT INTO schedule_checkin_submission_requests(id,schedule_id,results_json,submitted_at) VALUES('submit',?1,?2,'2000-01-05')", [schedule_id, &results]).unwrap();
+    assert!(state(&db).unwrap().1 > generated_revision, "actual check-in submission must invalidate stale previews");
+    let submitted = row(&db, "project_schedules", "id", schedule_id).unwrap().unwrap();
+    assert_eq!(submitted["status"], "submitted");
+    assert_eq!(submitted["actual_progress"], 100);
+    assert_eq!(row(&db, "projects", "id", "repeat").unwrap().unwrap()["current_progress"], 50);
+    assert_eq!(row(&db, "schedule_checkin_items", "id", item_id).unwrap().unwrap()["result"], "completed");
+    let actual_state = state(&db).unwrap();
+    let actual_project = row(&db, "projects", "id", "repeat").unwrap();
+    db.execute("INSERT INTO recurring_schedule_generation_requests(id,occurrences_json,created_at) VALUES('after-actual',?1,'2000-01-06')", [occurrence]).unwrap();
+    assert_eq!(state(&db).unwrap(), actual_state, "rereading after a real check-in must preserve its result and revision");
+    assert_eq!(row(&db, "projects", "id", "repeat").unwrap(), actual_project);
+    assert_eq!(row(&db, "project_schedules", "id", schedule_id).unwrap().unwrap(), submitted);
+    let generated_revision = state(&db).unwrap().1;
+    db.execute("UPDATE projects SET name='Synthetic actual edit' WHERE id='repeat'", []).unwrap();
+    assert_eq!(state(&db).unwrap().1, generated_revision + 1);
+}
+
+#[test]
+#[ignore = "requires an explicitly supplied exported data package, never a live database"]
+fn exported_backup_workspace_can_be_read_without_rewriting_metadata() {
+    let source = PathBuf::from(std::env::var_os("SCHEDULEOS_TEST_DATA_PACKAGE").expect("exported ZIP path"));
+    let target = PathBuf::from(std::env::var_os("SCHEDULEOS_TEST_STAGED_DATABASE").expect("new isolated database path"));
+    assert!(!target.exists(), "never overwrite an existing database");
+    let original_archive = fs::read(&source).unwrap();
+    crate::extract_data_package(&source, &target).expect("extract package using production restore path");
+    crate::validate_restore_database(&target).expect("production integrity/schema restore checks");
+    let original_database = fs::read(&target).unwrap();
+    let db = open_db(&target, true).unwrap();
+    db.execute_batch("PRAGMA query_only=ON").unwrap();
+    let original_nodes = rows(&db, "SELECT * FROM work_nodes ORDER BY id", &[]).unwrap();
+    let before_state = state(&db).unwrap();
+    let exchange = target.parent().unwrap().join("unused-exchange");
+    let saved = snapshot(&db, &exchange).expect("read every restored node using production snapshot path");
+    let nodes = saved["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), original_nodes.len());
+    for before in &original_nodes {
+        let after = nodes.iter().find(|node| node["id"] == before["id"]).unwrap();
+        assert_eq!(after["metadata"], before["metadata"]);
+        assert_eq!(after["status"], before["status"]);
+    }
+    assert_eq!(state(&db).unwrap(), before_state);
+    assert_eq!(rows(&db, "SELECT * FROM work_nodes ORDER BY id", &[]).unwrap(), original_nodes);
+    println!("restored nodes={}, preserved metadata warnings={}, projects={}", nodes.len(), nodes.iter().filter(|node| node.get("metadata_warning").is_some()).count(), saved["projects"].as_array().unwrap().len());
+    drop(db);
+    assert_eq!(fs::read(&target).unwrap(), original_database);
+    assert_eq!(fs::read(&source).unwrap(), original_archive);
+}
+
+#[test]
+fn legacy_metadata_errors_do_not_block_workspace_reads_or_other_nodes() {
+    for raw in ["{legacyKey: true}", "broken", "[]", "null", r#"{"appointment_start_minute":"540"}"#] {
+        let mut db = database();
+        let (p, c) = package(&db, json!([project_op(), node_op("bad", "task"), node_op("good", "task")]));
+        apply_prepared(&mut db, &p, &c, true).unwrap();
+        db.execute("UPDATE work_nodes SET metadata=?1 WHERE id='bad'", [raw]).unwrap();
+        let before_state = state(&db).unwrap();
+        let before_nodes = rows(&db, "SELECT * FROM work_nodes ORDER BY id", &[]).unwrap();
+        let saved = snapshot(&db, Path::new("synthetic-exchange")).expect("one legacy metadata error must not lock the whole workspace");
+        let nodes = saved["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 2);
+        let bad = nodes.iter().find(|node| node["id"] == "bad").unwrap();
+        let good = nodes.iter().find(|node| node["id"] == "good").unwrap();
+        assert_eq!(bad["metadata"], raw);
+        assert!(bad[APPOINTMENT_START].is_null());
+        assert!(bad["metadata_warning"].as_str().is_some_and(|warning| !warning.is_empty()));
+        assert!(good.get("metadata_warning").is_none());
+        assert_eq!(state(&db).unwrap(), before_state);
+        assert_eq!(rows(&db, "SELECT * FROM work_nodes ORDER BY id", &[]).unwrap(), before_nodes);
+        for data in [json!({"title":"Synthetic unsafe edit"}), json!({"appointment_start_minute":null})] {
+            let (mut p, _) = package(&db, json!([{"entity":"node","action":"upsert","id":"bad","data":data}]));
+            p.package_id = "synthetic-blocked-edit".into();
+            let c = serde_json::to_string(&p).unwrap();
+            assert!(simulate_preview(&mut db, &p, &c, Path::new("synthetic-exchange")).is_err());
+            assert!(apply_prepared(&mut db, &p, &c, true).is_err());
+            assert_eq!(state(&db).unwrap(), before_state);
+            assert_eq!(rows(&db, "SELECT * FROM work_nodes ORDER BY id", &[]).unwrap(), before_nodes);
+        }
+        let (mut p, _) = package(&db, json!([{"entity":"node","action":"upsert","id":"good","data":{"title":"Synthetic safe edit"}}]));
+        p.package_id = "synthetic-unaffected-edit".into();
+        let c = serde_json::to_string(&p).unwrap();
+        assert!(simulate_preview(&mut db, &p, &c, Path::new("synthetic-exchange")).unwrap().candidate_snapshot.is_some());
+        apply_prepared(&mut db, &p, &c, true).unwrap();
+        assert_eq!(row(&db, "work_nodes", "id", "bad").unwrap().unwrap()["metadata"], raw);
+        assert_eq!(row(&db, "work_nodes", "id", "good").unwrap().unwrap()["title"], "Synthetic safe edit");
+    }
+}
+
+#[test]
+fn appointment_start_minute_roundtrips_without_actual_progress() {
+    let mut db = database();
+    let (p, c) = package(&db, json!([project_op(), {
+        "entity":"node","action":"upsert","id":"appointment",
+        "data":{"project_id":"p","title":"Synthetic appointment","planned_start":"2026-10-21","appointment_start_minute":540}
+    }]));
+    apply_prepared(&mut db, &p, &c, true).unwrap();
+    let saved = snapshot(&db, Path::new("synthetic-exchange")).unwrap();
+    assert_eq!(saved["nodes"][0]["appointment_start_minute"], 540);
+    assert_eq!(saved["nodes"][0]["status"], "not_started");
+    assert_eq!(saved["projects"][0]["current_progress"], 0);
+    assert!(rows(&db, "SELECT * FROM project_schedules", &[]).unwrap().is_empty());
+    assert!(rows(&db, "SELECT * FROM planning_evidence", &[]).unwrap().is_empty());
+}
+#[test]
+fn appointment_start_minute_preview_preserves_metadata_and_requires_confirmation() {
+    let mut db = database();
+    let (p, c) = package(&db, json!([project_op(), node_op("n", "task")]));
+    apply_prepared(&mut db, &p, &c, true).unwrap();
+    db.execute("UPDATE work_nodes SET metadata=?1 WHERE id='n'", [r#"{"canvas":{"color":"blue"},"custom":"preserve"}"#]).unwrap();
+    let before = snapshot(&db, Path::new("synthetic-exchange")).unwrap();
+    let before_state = state(&db).unwrap();
+    assert!(before["nodes"][0]["appointment_start_minute"].is_null());
+    let (mut p, _) = package(&db, json!([{"entity":"node","action":"upsert","id":"n","data":{"planned_start":"2026-10-21","appointment_start_minute":540}}]));
+    p.package_id = "synthetic-time-anchor".into();
+    let c = serde_json::to_string(&p).unwrap();
+    let preview = simulate_preview(&mut db, &p, &c, Path::new("synthetic-exchange")).unwrap();
+    assert!(preview.risks.iter().any(|risk| risk.contains("改变固定开始时间")));
+    assert!(preview.changes[0]["before"]["appointment_start_minute"].is_null());
+    assert_eq!(preview.changes[0]["after"]["appointment_start_minute"], 540);
+    let candidate = preview.candidate_snapshot.unwrap();
+    assert_eq!(candidate["nodes"][0]["appointment_start_minute"], 540);
+    assert_eq!(candidate["nodes"][0]["status"], before["nodes"][0]["status"]);
+    assert_eq!(candidate["projects"][0]["current_progress"], before["projects"][0]["current_progress"]);
+    assert_eq!(candidate["evidence"], before["evidence"]);
+    assert!(rows(&db, "SELECT * FROM project_schedules", &[]).unwrap().is_empty());
+    assert_eq!(snapshot(&db, Path::new("synthetic-exchange")).unwrap()["nodes"], before["nodes"]);
+    assert_eq!(state(&db).unwrap(), before_state);
+    assert!(apply_prepared(&mut db, &p, &c, false).unwrap_err().contains("本人核实"));
+    assert_eq!(state(&db).unwrap(), before_state);
+    let (replay, revision) = apply_prepared(&mut db, &p, &c, true).unwrap();
+    assert!(!replay);
+    assert!(revision > before_state.1);
+    let saved = snapshot(&db, Path::new("synthetic-exchange")).unwrap();
+    let metadata: Value = serde_json::from_str(saved["nodes"][0]["metadata"].as_str().unwrap()).unwrap();
+    assert_eq!(metadata, json!({"canvas":{"color":"blue"},"custom":"preserve","appointment_start_minute":540}));
+    assert_eq!(apply_prepared(&mut db, &p, &c, true).unwrap(), (true, revision));
+    assert_eq!(saved["nodes"], snapshot(&db, Path::new("synthetic-exchange")).unwrap()["nodes"]);
+}
+#[test]
+fn appointment_start_minute_boundaries_clear_and_unrelated_edits() {
+    for minute in [0, 1439] {
+        let mut db = database();
+        let (p, c) = package(&db, json!([project_op(), {"entity":"node","action":"upsert","id":"n","data":{"project_id":"p","title":"Synthetic appointment","planned_start":"2026-10-21","planned_end":"2026-10-21","appointment_start_minute":minute}}]));
+        apply_prepared(&mut db, &p, &c, true).unwrap();
+        assert_eq!(snapshot(&db, Path::new("exchange")).unwrap()["nodes"][0]["appointment_start_minute"], minute);
+        db.execute("UPDATE work_nodes SET metadata=json_set(metadata,'$.custom','preserve') WHERE id='n'", []).unwrap();
+        let (mut p, _) = package(&db, json!([{"entity":"node","action":"upsert","id":"n","data":{"title":"Synthetic renamed"}}]));
+        p.package_id = "synthetic-unrelated-edit".into();
+        let c = serde_json::to_string(&p).unwrap();
+        apply_prepared(&mut db, &p, &c, true).unwrap();
+        assert_eq!(snapshot(&db, Path::new("exchange")).unwrap()["nodes"][0]["appointment_start_minute"], minute);
+        let (mut p, _) = package(&db, json!([{"entity":"node","action":"upsert","id":"n","data":{"appointment_start_minute":null,"planned_start":null,"planned_end":null}}]));
+        p.package_id = "synthetic-clear-time".into();
+        let c = serde_json::to_string(&p).unwrap();
+        let preview = simulate_preview(&mut db, &p, &c, Path::new("exchange")).unwrap();
+        assert_eq!(preview.changes[0]["before"]["appointment_start_minute"], minute);
+        assert!(preview.changes[0]["after"]["appointment_start_minute"].is_null());
+        apply_prepared(&mut db, &p, &c, true).unwrap();
+        let saved = snapshot(&db, Path::new("exchange")).unwrap();
+        assert!(saved["nodes"][0]["appointment_start_minute"].is_null());
+        assert_eq!(saved["nodes"][0]["status"], "not_started");
+        assert_eq!(saved["projects"][0]["current_progress"], 0);
+        let metadata: Value = serde_json::from_str(saved["nodes"][0]["metadata"].as_str().unwrap()).unwrap();
+        assert_eq!(metadata, json!({"custom":"preserve"}));
+    }
+}
+#[test]
+fn appointment_start_minute_rejects_invalid_values_and_non_node_fields() {
+    let db = database();
+    let (valid, _) = package(&db, json!([{"entity":"node","action":"upsert","id":"n","data":{"project_id":"p","title":"Synthetic","planned_start":"2026-10-21","appointment_start_minute":540}}]));
+    for value in [json!(-1), json!(1440), json!(1.5), json!("540"), json!(true), json!({"minute":540}), json!([540])] {
+        let mut p = valid.clone();
+        p.operations[0].data.insert(APPOINTMENT_START.into(), value);
+        assert!(parse_package(&serde_json::to_vec(&p).unwrap()).is_err());
+    }
+    for entity in ["goal", "project", "constraint", "budget", "commitment", "evidence"] {
+        let mut p = valid.clone();
+        p.operations[0].entity = entity.into();
+        assert!(parse_package(&serde_json::to_vec(&p).unwrap()).is_err());
+    }
+    let mut p = valid;
+    p.operations[0].data.insert("metadata".into(), json!("{}"));
+    assert!(parse_package(&serde_json::to_vec(&p).unwrap()).is_err());
+}
+#[test]
+fn appointment_start_minute_requires_one_date_and_preserves_invalid_metadata() {
+    for data in [
+        json!({"project_id":"p","title":"Synthetic","appointment_start_minute":540}),
+        json!({"project_id":"p","title":"Synthetic","planned_start":"2026-10-21","planned_end":"2026-10-22","appointment_start_minute":540}),
+    ] {
+        let mut db = database();
+        let (p, c) = package(&db, json!([project_op(), {"entity":"node","action":"upsert","id":"n","data":data}]));
+        assert!(simulate_preview(&mut db, &p, &c, Path::new("exchange")).is_err());
+        assert!(rows(&db, "SELECT * FROM projects", &[]).unwrap().is_empty());
+    }
+    let mut db = database();
+    let (p, c) = package(&db, json!([project_op(), {"entity":"node","action":"upsert","id":"n","data":{"project_id":"p","title":"Synthetic","planned_start":"2026-10-21","appointment_start_minute":540}}]));
+    apply_prepared(&mut db, &p, &c, true).unwrap();
+    for data in [json!({"planned_start":null}), json!({"planned_end":"2026-10-22"})] {
+        let (mut p, _) = package(&db, json!([{"entity":"node","action":"upsert","id":"n","data":data}]));
+        p.package_id = "synthetic-invalid-date-update".into();
+        let c = serde_json::to_string(&p).unwrap();
+        assert!(simulate_preview(&mut db, &p, &c, Path::new("exchange")).is_err());
+        assert_eq!(snapshot(&db, Path::new("exchange")).unwrap()["nodes"][0]["appointment_start_minute"], 540);
+    }
+    for raw in ["broken", "[]", "null", r#"{"appointment_start_minute":"540","custom":"preserve"}"#] {
+        db.execute("UPDATE work_nodes SET metadata=?1 WHERE id='n'", [raw]).unwrap();
+        let before_state = state(&db).unwrap();
+        let (mut p, _) = package(&db, json!([{"entity":"node","action":"upsert","id":"n","data":{"appointment_start_minute":null}}]));
+        p.package_id = "synthetic-invalid-metadata".into();
+        let c = serde_json::to_string(&p).unwrap();
+        assert!(simulate_preview(&mut db, &p, &c, Path::new("exchange")).is_err());
+        assert!(apply_prepared(&mut db, &p, &c, true).is_err());
+        assert_eq!(row(&db, "work_nodes", "id", "n").unwrap().unwrap()["metadata"], raw);
+        assert_eq!(state(&db).unwrap(), before_state);
+    }
+}
+
+#[test]
+fn appointment_start_minute_preserves_submitted_actuals_and_legacy_restore_guard() {
+    let mut db = database();
+    let (p, c) = package(&db, json!([project_op(), node_op("n", "task")]));
+    apply_prepared(&mut db, &p, &c, true).unwrap();
+    db.execute("INSERT INTO project_schedules(id,project_id,scheduled_date,start_progress,target_progress,actual_progress,actual_submitted_at,status,created_at,updated_at) VALUES('actual','p','2026-10-19',0,100,25,'2026-10-19T01:00:00Z','submitted','now','now')", []).unwrap();
+    let actuals = rows(&db, "SELECT * FROM project_schedules", &[]).unwrap();
+    let before = snapshot(&db, Path::new("exchange")).unwrap();
+    let (mut p, _) = package(&db, json!([{"entity":"node","action":"upsert","id":"n","data":{"planned_start":"2026-10-21","appointment_start_minute":540}}]));
+    p.package_id = "synthetic-keep-actuals".into();
+    let c = serde_json::to_string(&p).unwrap();
+    let preview = simulate_preview(&mut db, &p, &c, Path::new("exchange")).unwrap();
+    assert_eq!(preview.candidate_snapshot.unwrap()["projects"][0]["current_progress"], before["projects"][0]["current_progress"]);
+    assert_eq!(rows(&db, "SELECT * FROM project_schedules", &[]).unwrap(), actuals);
+    apply_prepared(&mut db, &p, &c, true).unwrap();
+    let saved = snapshot(&db, Path::new("exchange")).unwrap();
+    assert_eq!(saved["projects"][0]["current_progress"], before["projects"][0]["current_progress"]);
+    assert_eq!(saved["nodes"][0]["status"], before["nodes"][0]["status"]);
+    assert_eq!(rows(&db, "SELECT * FROM project_schedules", &[]).unwrap(), actuals);
+    let (mut p, _) = package(&db, json!([{"entity":"node","action":"upsert","id":"n","data":{"planned_start":"2026-10-22"}}]));
+    p.package_id = "synthetic-move-appointment".into();
+    let c = serde_json::to_string(&p).unwrap();
+    assert!(simulate_preview(&mut db, &p, &c, Path::new("exchange")).unwrap().risks.iter().any(|risk| risk.contains("改变固定开始时间")));
+    let tree = saved["nodes"][0]["tree_id"].as_str().unwrap();
+    let restored = json!([{"id":"n","title":"Restored synthetic","status":"not_started","positionX":0,"positionY":0,"createdAt":"now","updatedAt":"now"}]);
+    let error = db.execute("INSERT INTO work_tree_restore_requests(id,tree_id,nodes_json,edges_json,created_at) VALUES('r',?1,?2,'[]','now')", params![tree, restored.to_string()]).unwrap_err();
+    assert!(error.to_string().contains("不能使用旧版整图撤销"));
+    assert_eq!(saved["nodes"], snapshot(&db, Path::new("exchange")).unwrap()["nodes"]);
+    assert_eq!(rows(&db, "SELECT * FROM project_schedules", &[]).unwrap(), actuals);
+}
+#[test]
+fn preview_reports_real_before_after_and_rolls_back() {
+    let mut db = database();
+    let (p, c) = package(&db, json!([project_op(), node_op("n", "milestone")]));
+    apply_prepared(&mut db, &p, &c, true).unwrap();
+    let (mut p, _) = package(&db, json!([{"entity":"node","action":"upsert","id":"n","data":{"status":"completed","deadline":"2026-11-01"}}]));
+    p.package_id = "preview-diff".into();
+    let c = serde_json::to_string(&p).unwrap();
+    let revision = state(&db).unwrap().1;
+    let changes = simulate_preview(&mut db, &p, &c, Path::new("exchange")).unwrap().changes;
+    assert_eq!(changes[0]["before"]["status"], "not_started");
+    assert_eq!(changes[0]["after"]["status"], "completed");
+    assert_eq!(changes[0]["after"]["deadline"], "2026-11-01");
+    assert_eq!(row(&db, "work_nodes", "id", "n").unwrap().unwrap()["status"], "not_started");
+    assert_eq!(state(&db).unwrap().1, revision);
+}
+#[test]
+fn preview_candidate_snapshot_joins_new_nodes_and_leaves_all_master_rows_unchanged() {
+    let mut db = database();
+    let before = snapshot(&db, Path::new("synthetic-exchange")).unwrap();
+    let state_before = state(&db).unwrap();
+    let (p, c) = package(&db, json!([
+        {"entity":"goal","action":"upsert","id":"g","data":{"title":"Synthetic goal"}},
+        {"entity":"project","action":"upsert","id":"p","data":{"name":"Synthetic project","goal_id":"g"}},
+        node_op("n", "task"),
+        {"entity":"commitment","action":"upsert","id":"c","data":{"node_id":"n","week_start":"2026-10-19","planned_minutes":60,"status":"proposed"}},
+        {"entity":"budget","action":"upsert","id":"2026-10-19","data":{"capacity_minutes":null,"note":"Unknown synthetic capacity"}},
+        {"entity":"constraint","action":"upsert","id":"fixed","data":{"title":"Synthetic class","day_of_week":1,"start_minute":480,"end_minute":540}},
+        {"entity":"evidence","action":"append","id":"e","data":{"node_id":"n","note":"Synthetic unverified note"}}
+    ]));
+    let preview = simulate_preview(&mut db, &p, &c, Path::new("synthetic-exchange")).unwrap();
+    assert_eq!(preview.master_id, state_before.0);
+    assert_eq!(preview.current_revision, state_before.1);
+    assert!(!preview.already_applied);
+    let candidate = preview.candidate_snapshot.expect("a new candidate needs a full rollback-only snapshot");
+    for name in ["goals", "projects", "nodes", "commitments", "budgets", "constraints", "evidence"] {
+        assert_eq!(candidate[name].as_array().unwrap().len(), 1, "{name}");
+    }
+    assert_eq!(candidate["protocol_version"], 1);
+    assert_eq!(candidate["master_id"], state_before.0);
+    assert!(candidate["revision"].as_i64().unwrap() > state_before.1);
+    assert_eq!(candidate["exchange_directory"], "synthetic-exchange");
+    assert_eq!(candidate["projects"][0]["goal_id"], "g");
+    assert_eq!(candidate["projects"][0]["current_progress"], 0);
+    assert_eq!(candidate["nodes"][0]["project_id"], "p");
+    assert!(candidate["nodes"][0]["tree_id"].is_string());
+    assert!(candidate["nodes"][0]["scheduled_date"].is_null());
+    assert_eq!(candidate["nodes"][0]["status"], "not_started");
+    assert_eq!(candidate["commitments"][0]["status"], "proposed");
+    assert!(candidate["budgets"][0]["capacity_minutes"].is_null());
+    assert_eq!(candidate["evidence"][0]["verification"], "pending");
+    let after = snapshot(&db, Path::new("synthetic-exchange")).unwrap();
+    for name in ["goals", "projects", "nodes", "commitments", "budgets", "constraints", "evidence"] {
+        assert_eq!(after[name], before[name], "{name} must roll back");
+    }
+    assert_eq!(state(&db).unwrap(), state_before);
+    assert!(rows(&db, "SELECT * FROM work_trees", &[]).unwrap().is_empty());
+    assert!(rows(&db, "SELECT * FROM planning_receipts", &[]).unwrap().is_empty());
+}
+#[test]
+fn preview_candidate_includes_trigger_projection_and_derived_schedule_without_saving() {
+    let mut db = database();
+    let (p, c) = package(&db, json!([project_op(), node_op("n", "task")]));
+    apply_prepared(&mut db, &p, &c, true).unwrap();
+    for (id, date, status) in [("cancelled", "2026-10-19", "cancelled"), ("later", "2026-10-22", "planned"), ("first", "2026-10-21", "planned")] {
+        db.execute("INSERT INTO project_schedules(id,project_id,scheduled_date,start_progress,target_progress,work_node_id,status,created_at,updated_at) VALUES(?1,'p',?2,0,100,'n',?3,'now','now')", params![id, date, status]).unwrap();
+    }
+    let before = snapshot(&db, Path::new("synthetic-exchange")).unwrap();
+    let before_schedules = rows(&db, "SELECT * FROM project_schedules ORDER BY id", &[]).unwrap();
+    let before_receipts = rows(&db, "SELECT * FROM planning_receipts ORDER BY package_id", &[]).unwrap();
+    let before_state = state(&db).unwrap();
+    let (mut p, _) = package(&db, json!([{"entity":"node","action":"upsert","id":"n","data":{"status":"completed"}}]));
+    p.package_id = "synthetic-status-candidate".into();
+    let c = serde_json::to_string(&p).unwrap();
+    let preview = simulate_preview(&mut db, &p, &c, Path::new("synthetic-exchange")).unwrap();
+    assert_eq!(preview.master_id, before_state.0);
+    assert_eq!(preview.current_revision, before_state.1);
+    assert!(preview.risks.iter().any(|risk| risk.contains("实际状态/进度")));
+    assert_eq!(preview.changes.len(), 1, "implicit project projection is not a package operation");
+    let candidate = preview.candidate_snapshot.unwrap();
+    assert_eq!(candidate["projects"][0]["current_progress"], 100);
+    assert_eq!(candidate["nodes"][0]["project_id"], "p");
+    assert_eq!(candidate["nodes"][0]["scheduled_date"], "2026-10-21");
+    assert_eq!(candidate["nodes"][0]["status"], "completed");
+    let after = snapshot(&db, Path::new("synthetic-exchange")).unwrap();
+    for name in ["goals", "projects", "nodes", "commitments", "budgets", "constraints", "evidence"] {
+        assert_eq!(after[name], before[name], "{name} must roll back");
+    }
+    assert_eq!(state(&db).unwrap(), before_state);
+    assert_eq!(rows(&db, "SELECT * FROM project_schedules ORDER BY id", &[]).unwrap(), before_schedules);
+    assert_eq!(rows(&db, "SELECT * FROM planning_receipts ORDER BY package_id", &[]).unwrap(), before_receipts);
+}
+#[test]
+fn preview_candidate_failure_rolls_back_and_rejects_stale_or_wrong_master() {
+    let mut db = database();
+    let (p, c) = package(&db, json!([project_op(), {"entity":"node","action":"upsert","id":"bad","data":{"project_id":"missing","title":"Synthetic missing project"}}]));
+    let before = snapshot(&db, Path::new("synthetic-exchange")).unwrap();
+    let before_state = state(&db).unwrap();
+    assert!(simulate_preview(&mut db, &p, &c, Path::new("synthetic-exchange")).is_err());
+    let after = snapshot(&db, Path::new("synthetic-exchange")).unwrap();
+    for name in ["goals", "projects", "nodes", "commitments", "budgets", "constraints", "evidence"] {
+        assert_eq!(after[name], before[name], "{name} must roll back on failure");
+    }
+    assert_eq!(state(&db).unwrap(), before_state);
+    assert!(rows(&db, "SELECT * FROM work_trees", &[]).unwrap().is_empty());
+    let (p, c) = package(&db, json!([project_op()]));
+    db.execute("INSERT INTO planning_budgets(week_start,capacity_minutes,note,updated_at) VALUES('2026-10-19',null,'Synthetic intervening edit','now')", []).unwrap();
+    assert!(simulate_preview(&mut db, &p, &c, Path::new("synthetic-exchange")).is_err());
+    let (mut p, _) = package(&db, json!([project_op()]));
+    p.master_id = "synthetic-wrong-master".into();
+    let c = serde_json::to_string(&p).unwrap();
+    assert!(simulate_preview(&mut db, &p, &c, Path::new("synthetic-exchange")).err().unwrap().contains("主本"));
+    assert!(rows(&db, "SELECT * FROM projects", &[]).unwrap().is_empty());
+}
+#[test]
+fn preview_candidate_exact_replay_has_no_duplicate_simulated_snapshot() {
+    let mut db = database();
+    let (p, c) = package(&db, json!([project_op(), node_op("n", "task")]));
+    apply_prepared(&mut db, &p, &c, true).unwrap();
+    let before = state(&db).unwrap();
+    let receipts = rows(&db, "SELECT * FROM planning_receipts", &[]).unwrap();
+    let preview = simulate_preview(&mut db, &p, &c, Path::new("synthetic-exchange")).unwrap();
+    assert!(preview.already_applied);
+    assert!(preview.candidate_snapshot.is_none());
+    assert!(preview.risks.is_empty());
+    assert_eq!(preview.master_id, before.0);
+    assert_eq!(preview.current_revision, before.1);
+    assert_eq!(state(&db).unwrap(), before);
+    assert_eq!(rows(&db, "SELECT * FROM planning_receipts", &[]).unwrap(), receipts);
+    assert_eq!(rows(&db, "SELECT * FROM projects", &[]).unwrap().len(), 1);
+    assert_eq!(rows(&db, "SELECT * FROM work_nodes", &[]).unwrap().len(), 1);
+}
+fn database() -> Connection {
+    let db = Connection::open_in_memory().unwrap();
+    for sql in [
+        include_str!("../../migrations/0001_initial.sql"),
+        include_str!("../../migrations/0002_project_schedules.sql"),
+        include_str!("../../migrations/0003_work_trees.sql"),
+        include_str!("../../migrations/0004_atomic_project_work_tree.sql"),
+        include_str!("../../migrations/0005_atomic_graph_mutations.sql"),
+        include_str!("../../migrations/0006_schedule_insights_and_recurring_projects.sql"),
+        include_str!("../../migrations/0007_node_milestones_and_recurrence_end.sql"),
+        include_str!("../../migrations/0008_project_folders.sql"),
+        include_str!("../../migrations/0009_schedule_node_status_sync.sql"),
+        include_str!("../../migrations/0010_recurring_checkin_mode.sql"),
+        include_str!("../../migrations/0011_planning_bridge.sql"),
+        include_str!("../../migrations/0012_stable_recurring_reads.sql"),
+    ] {
+        db.execute_batch(sql).unwrap();
+    }
+    db
+}
+fn package(db: &Connection, ops: Value) -> (PlanPackage, String) {
+    parse_package(&serde_json::to_vec(&json!({"protocol_version":1,"package_id":"synthetic-package","master_id":state(db).unwrap().0,"base_revision":state(db).unwrap().1,"source":"manual","summary":"Synthetic only","operations":ops})).unwrap()).unwrap()
+}
+fn project_op() -> Value {
+    json!({"entity":"project","action":"upsert","id":"p","data":{"name":"Synthetic project"}})
+}
+fn node_op(id: &str, kind: &str) -> Value {
+    json!({"entity":"node","action":"upsert","id":id,"data":{"project_id":"p","title":"Synthetic node","node_type":kind}})
+}
+#[test]
+fn preview_file_binding_rejects_changed_content_and_local_directory_is_stable() {
+    let db = database();
+    let unique: String = db
+        .query_row("SELECT lower(hex(randomblob(12)))", [], |r| r.get(0))
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("scheduleos-package-{unique}"));
+    fs::create_dir(&dir).unwrap();
+    let canonical_dir = safe_directory(&dir).unwrap();
+    assert_eq!(safe_directory(&canonical_dir).unwrap(), canonical_dir);
+    let (p, c) = package(&db, json!([project_op()]));
+    let path = canonical_dir.join("synthetic.plan.json");
+    fs::write(&path, &c).unwrap();
+    let prepared = Prepared {
+        package: p.clone(),
+        canonical: c,
+        file: Some(path.clone()),
+    };
+    recheck_prepared_file(&canonical_dir, &prepared).unwrap();
+    let mut changed = p;
+    changed.summary = "changed".into();
+    fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+    assert!(recheck_prepared_file(&canonical_dir, &prepared)
+        .unwrap_err()
+        .contains("内容已改变"));
+    fs::write(&path, b"{\"protocol_version\":").unwrap();
+    assert!(read_package_file(&path).is_err());
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+#[test]
+fn master_mismatch_and_edits_after_preview_cannot_apply() {
+    let mut db = database();
+    let (p, c) = package(&db, json!([project_op()]));
+    simulate(&mut db, &p, &c).unwrap();
+    db.execute("INSERT INTO planning_budgets(week_start,capacity_minutes,note,updated_at) VALUES('2026-10-19',null,'Synthetic manual edit','now')",[]).unwrap();
+    assert!(apply_prepared(&mut db, &p, &c, false).is_err());
+    assert!(rows(&db, "SELECT * FROM projects", &[]).unwrap().is_empty());
+    let (mut wrong, _) = package(&db, json!([project_op()]));
+    wrong.master_id = "other-master".into();
+    let c = serde_json::to_string(&wrong).unwrap();
+    assert!(apply_prepared(&mut db, &wrong, &c, true)
+        .unwrap_err()
+        .contains("主本"));
+}
+#[test]
+fn migration_preserves_old_progress_checkins_and_goal_container_separation() {
+    let db = Connection::open_in_memory().unwrap();
+    for sql in [
+        include_str!("../../migrations/0001_initial.sql"),
+        include_str!("../../migrations/0002_project_schedules.sql"),
+        include_str!("../../migrations/0003_work_trees.sql"),
+        include_str!("../../migrations/0004_atomic_project_work_tree.sql"),
+        include_str!("../../migrations/0005_atomic_graph_mutations.sql"),
+        include_str!("../../migrations/0006_schedule_insights_and_recurring_projects.sql"),
+        include_str!("../../migrations/0007_node_milestones_and_recurrence_end.sql"),
+        include_str!("../../migrations/0008_project_folders.sql"),
+        include_str!("../../migrations/0009_schedule_node_status_sync.sql"),
+        include_str!("../../migrations/0010_recurring_checkin_mode.sql"),
+    ] {
+        db.execute_batch(sql).unwrap();
+    }
+    db.execute("INSERT INTO projects(id,name,description,current_progress,legacy_progress,created_at,updated_at) VALUES('old','Synthetic legacy','',42,42,'2026-01-01','2026-01-01')",[]).unwrap();
+    let before = rows(&db, "SELECT * FROM projects", &[]).unwrap();
+    db.execute_batch(include_str!("../../migrations/0011_planning_bridge.sql"))
+        .unwrap();
+    let after = rows(&db, "SELECT * FROM projects", &[]).unwrap();
+    for (key, value) in before[0].as_object().unwrap() {
+        assert_eq!(&after[0][key], value);
+    }
+    let tree: String = db
+        .query_row(
+            "SELECT id FROM work_trees WHERE project_id='old'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    db.execute("INSERT INTO work_nodes(id,tree_id,title,status,node_type,include_in_progress,position_x,position_y,created_at,updated_at) VALUES('container',?1,'Synthetic group','not_started','container',0,0,0,'now','now')",[tree]).unwrap();
+    assert_eq!(
+        row(&db, "projects", "id", "old").unwrap().unwrap()["current_progress"],
+        42
+    );
+    assert_eq!(
+        row(&db, "projects", "id", "old").unwrap().unwrap()["progress_source"],
+        "legacy"
+    );
+    db.execute("INSERT INTO projects(id,name,description,project_type,recurrence_tracking_mode,created_at,updated_at) VALUES('check','Synthetic checkin','','recurring','checkin','now','now')",[]).unwrap();
+    let tree: String = db
+        .query_row(
+            "SELECT id FROM work_trees WHERE project_id='check'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(db.execute("INSERT INTO work_nodes(id,tree_id,title,node_type,include_in_progress,position_x,position_y,created_at,updated_at) VALUES('bad',?1,'Group','container',0,0,0,'now','now')",[tree]).is_err());
+}
+#[test]
+fn migration_creates_goal_without_building_a_work_tree() {
+    let mut db = database();
+    let (p, c) = package(
+        &db,
+        json!([{"entity":"goal","action":"upsert","id":"g","data":{"title":"Synthetic direction"}}]),
+    );
+    apply_prepared(&mut db, &p, &c, true).unwrap();
+    assert_eq!(
+        rows(&db, "SELECT * FROM planning_goals", &[])
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(rows(&db, "SELECT * FROM projects", &[]).unwrap().is_empty());
+    assert!(rows(&db, "SELECT * FROM work_trees", &[])
+        .unwrap()
+        .is_empty());
+}
+#[test]
+fn snapshot_is_pure_and_legacy_writes_invalidate() {
+    let db = database();
+    let before = db.total_changes();
+    let rev = state(&db).unwrap().1;
+    snapshot(&db, Path::new("exchange")).unwrap();
+    snapshot(&db, Path::new("exchange")).unwrap();
+    assert_eq!(before, db.total_changes());
+    assert_eq!(rev, state(&db).unwrap().1);
+    db.execute("INSERT INTO projects(id,name,description,created_at,updated_at) VALUES('p','Synthetic','','now','now')",[]).unwrap();
+    assert!(state(&db).unwrap().1 > rev);
+}
+#[test]
+fn apply_is_idempotent_and_conflicts_are_rejected() {
+    let mut db = database();
+    let (p, c) = package(&db, json!([project_op()]));
+    let (_, risks) = simulate(&mut db, &p, &c).unwrap();
+    assert!(risks.is_empty());
+    let (_, r) = apply_prepared(&mut db, &p, &c, false).unwrap();
+    assert_eq!(apply_prepared(&mut db, &p, &c, false).unwrap(), (true, r));
+    let (mut changed, _) = package(&db, json!([project_op()]));
+    changed.summary = "changed".into();
+    let canon = serde_json::to_string(&changed).unwrap();
+    assert!(apply_prepared(&mut db, &changed, &canon, false)
+        .unwrap_err()
+        .contains("包 ID"));
+    let (mut stale, _) = package(&db, json!([project_op()]));
+    stale.package_id = "different".into();
+    stale.base_revision = 0;
+    let canon = serde_json::to_string(&stale).unwrap();
+    assert!(apply_prepared(&mut db, &stale, &canon, false).is_err());
+}
+#[test]
+fn confirm_gate_rolls_back_and_container_is_excluded() {
+    let mut db = database();
+    let (p, c) = package(
+        &db,
+        json!([project_op(),node_op("n","task"),node_op("container","container"),{"entity":"commitment","action":"upsert","id":"commit","data":{"node_id":"n","week_start":"2026-10-19","planned_minutes":60,"status":"adopted"}}]),
+    );
+    let rev = state(&db).unwrap().1;
+    assert!(apply_prepared(&mut db, &p, &c, false).is_err());
+    assert_eq!(state(&db).unwrap().1, rev);
+    assert!(rows(&db, "SELECT * FROM projects", &[]).unwrap().is_empty());
+    apply_prepared(&mut db, &p, &c, true).unwrap();
+    assert_eq!(
+        row(&db, "work_nodes", "id", "container").unwrap().unwrap()["include_in_progress"],
+        0
+    );
+    db.execute("UPDATE work_nodes SET status='completed' WHERE id='n'", [])
+        .unwrap();
+    assert_eq!(
+        row(&db, "projects", "id", "p").unwrap().unwrap()["current_progress"],
+        100
+    );
+}
+#[test]
+fn invalid_second_operation_rolls_everything_back() {
+    let mut db = database();
+    let (p, c) = package(
+        &db,
+        json!([project_op(),{"entity":"node","action":"upsert","id":"n","data":{"project_id":"missing","title":"Synthetic"}}]),
+    );
+    assert!(apply_prepared(&mut db, &p, &c, true).is_err());
+    assert!(rows(&db, "SELECT * FROM projects", &[]).unwrap().is_empty());
+    assert_eq!(state(&db).unwrap().1, 0);
+}
+#[test]
+fn malformed_unauthorized_and_half_written_packages_rejected() {
+    assert!(parse_package(br#"{"protocol_version":"#).is_err());
+    let db = database();
+    let (p, _) = package(&db, json!([project_op()]));
+    let mut v = serde_json::to_value(p).unwrap();
+    v["approved"] = json!(true);
+    assert!(parse_package(&serde_json::to_vec(&v).unwrap()).is_err());
+    v.as_object_mut().unwrap().remove("approved");
+    v["operations"][0]["data"]["current_progress"] = json!(100);
+    assert!(parse_package(&serde_json::to_vec(&v).unwrap()).is_err());
+    assert!(package_path(Path::new("exchange"), "../escape.plan.json").is_err());
+    assert!(!date_valid("2026-02-30"));
+}
+#[test]
+fn unknown_workload_remains_null_and_requires_confirmation() {
+    let mut db = database();
+    let (p, c) = package(
+        &db,
+        json!([project_op(),node_op("n","task"),
+      {"entity":"budget","action":"upsert","id":"2026-10-19","data":{"capacity_minutes":null}},
+      {"entity":"commitment","action":"upsert","id":"c","data":{"node_id":"n","week_start":"2026-10-19","status":"adopted","planned_minutes":null}}]),
+    );
+    assert!(apply_prepared(&mut db, &p, &c, false).is_err());
+    apply_prepared(&mut db, &p, &c, true).unwrap();
+    assert!(row(&db, "planning_budgets", "week_start", "2026-10-19")
+        .unwrap()
+        .unwrap()["capacity_minutes"]
+        .is_null());
+    assert!(row(&db, "planning_commitments", "id", "c")
+        .unwrap()
+        .unwrap()["planned_minutes"]
+        .is_null());
+}
+#[test]
+fn invalid_types_and_calendar_dates_are_rejected() {
+    let db = database();
+    let (p, _) = package(
+        &db,
+        json!([{"entity":"goal","action":"upsert","id":"g","data":{"title":"Synthetic","planned_start":"2026-10-19"}}]),
+    );
+    let mut value = serde_json::to_value(p).unwrap();
+    value["operations"][0]["data"]["planned_start"] = json!("2026-02-30");
+    assert!(parse_package(&serde_json::to_vec(&value).unwrap()).is_err());
+}
+#[test]
+fn snapshot_export_replaces_atomically_and_failure_keeps_committed_data() {
+    let mut db = database();
+    let unique: String = db
+        .query_row("SELECT lower(hex(randomblob(12)))", [], |r| r.get(0))
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("scheduleos-planning-{unique}"));
+    fs::create_dir(&dir).unwrap();
+    write_snapshot(&db, &dir).unwrap();
+    write_snapshot(&db, &dir).unwrap();
+    let value: Value =
+        serde_json::from_slice(&fs::read(dir.join("snapshot.json")).unwrap()).unwrap();
+    assert_eq!(value["revision"], 0);
+    let (p, c) = package(&db, json!([project_op()]));
+    apply_prepared(&mut db, &p, &c, false).unwrap();
+    let bad = dir.join("not-a-directory");
+    fs::write(&bad, b"synthetic").unwrap();
+    assert!(write_snapshot(&db, &bad).is_err());
+    assert!(row(&db, "projects", "id", "p").unwrap().is_some());
+    assert_ne!(state(&db).unwrap().1, state(&db).unwrap().2);
+    fs::remove_file(dir.join("snapshot.json")).unwrap();
+    fs::remove_file(bad).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+#[test]
+fn pre_migration_backup_includes_wal_and_never_overwrites() {
+    let db = database();
+    let unique: String = db
+        .query_row("SELECT lower(hex(randomblob(12)))", [], |r| r.get(0))
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("scheduleos-backup-{unique}"));
+    fs::create_dir(&dir).unwrap();
+    let source = dir.join("source.sqlite3");
+    let backup = dir.join("backup.sqlite3");
+    let live = Connection::open(&source).unwrap();
+    live.execute_batch("PRAGMA journal_mode=WAL;PRAGMA user_version=10;CREATE TABLE synthetic(value TEXT);INSERT INTO synthetic VALUES('wal-committed');").unwrap();
+    backup_v10_database(&source, &backup).unwrap();
+    let copy = Connection::open(&backup).unwrap();
+    assert_eq!(
+        copy.query_row("SELECT value FROM synthetic", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "wal-committed"
+    );
+    drop(copy);
+    backup_v10_database(&source, &backup).unwrap();
+    drop(live);
+    fs::remove_file(source).unwrap();
+    fs::remove_file(backup).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+#[test]
+fn parent_cycles_and_evidence_mutation_rejected() {
+    let mut db = database();
+    let (p, c) = package(
+        &db,
+        json!([project_op(),node_op("n","task"),{"entity":"evidence","action":"append","id":"e","data":{"node_id":"n","note":"Synthetic checked output"}}]),
+    );
+    apply_prepared(&mut db, &p, &c, true).unwrap();
+    assert!(db
+        .execute(
+            "UPDATE planning_evidence SET note='changed' WHERE id='e'",
+            []
+        )
+        .is_err());
+    let (mut p, _) = package(
+        &db,
+        json!([{"entity":"goal","action":"upsert","id":"g1","data":{"title":"A"}},{"entity":"goal","action":"upsert","id":"g2","data":{"title":"B","parent_id":"g1"}},{"entity":"goal","action":"upsert","id":"g1","data":{"parent_id":"g2"}}]),
+    );
+    p.package_id = "cycle".into();
+    let c = serde_json::to_string(&p).unwrap();
+    assert!(apply_prepared(&mut db, &p, &c, true).is_err());
+    assert!(rows(&db, "SELECT * FROM planning_goals", &[])
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn legacy_restore_is_allowed_only_without_planning_metadata_or_references() {
+    for mode in ["plain", "estimate", "commitment", "evidence", "incoming"] {
+        let mut db = database();
+        let (p, c) = package(&db, json!([project_op(), node_op("n", "task")]));
+        apply_prepared(&mut db, &p, &c, true).unwrap();
+        let tree = row(&db, "work_nodes", "id", "n").unwrap().unwrap()["tree_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        match mode {
+            "estimate" => {
+                db.execute("UPDATE work_nodes SET estimate_minutes=0 WHERE id='n'", [])
+                    .unwrap();
+            }
+            "commitment" => {
+                db.execute("INSERT INTO planning_commitments(id,node_id,week_start,created_at,updated_at) VALUES('c','n','2026-10-19','now','now')", []).unwrap();
+            }
+            "evidence" => {
+                db.execute("INSERT INTO planning_evidence(id,node_id,note,recorded_at) VALUES('e','n','Synthetic evidence','now')", []).unwrap();
+            }
+            _ => {}
+        }
+        let mut nodes = json!([{"id":"n","title":"Restored synthetic","status":"not_started","positionX":0,"positionY":0,"createdAt":"now","updatedAt":"now"}]);
+        if mode == "incoming" {
+            nodes[0]["plannedStart"] = json!("2026-10-19");
+        }
+        let before = snapshot(&db, Path::new("exchange")).unwrap();
+        let result = db.execute("INSERT INTO work_tree_restore_requests(id,tree_id,nodes_json,edges_json,created_at) VALUES('r',?1,?2,'[]','now')", params![tree, nodes.to_string()]);
+        if mode == "plain" {
+            result.unwrap();
+            assert_eq!(
+                row(&db, "work_nodes", "id", "n").unwrap().unwrap()["title"],
+                "Restored synthetic"
+            );
+        } else {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("不能使用旧版整图撤销"),
+                "{mode}"
+            );
+            let after = snapshot(&db, Path::new("exchange")).unwrap();
+            assert_eq!(before["revision"], after["revision"]);
+            assert_eq!(before["nodes"], after["nodes"]);
+        }
+    }
+}
+
+#[test]
+fn actual_node_state_and_accepted_evidence_require_personal_confirmation() {
+    for status in ["in_progress", "completed", "skipped", "not_started"] {
+        let mut db = database();
+        let (p, c) = package(&db, json!([project_op(), node_op("n", "task")]));
+        apply_prepared(&mut db, &p, &c, true).unwrap();
+        if status == "not_started" {
+            db.execute("UPDATE work_nodes SET status='completed' WHERE id='n'", [])
+                .unwrap();
+        }
+        let (mut p, _) = package(
+            &db,
+            json!([{"entity":"node","action":"upsert","id":"n","data":{"status":status}}]),
+        );
+        p.package_id = format!("status-{status}");
+        p.source = "codex".into();
+        let c = serde_json::to_string(&p).unwrap();
+        let (_, risks) = simulate(&mut db, &p, &c).unwrap();
+        assert!(
+            risks
+                .iter()
+                .any(|r| r.contains("实际状态/进度变化需本人核实")),
+            "{status}"
+        );
+        let rev = state(&db).unwrap().1;
+        assert!(apply_prepared(&mut db, &p, &c, false).is_err());
+        assert_eq!(state(&db).unwrap().1, rev);
+        apply_prepared(&mut db, &p, &c, true).unwrap();
+    }
+    let mut db = database();
+    let (p, c) = package(
+        &db,
+        json!([project_op(), node_op("n", "task"), {"entity":"evidence","action":"append","id":"e","data":{"node_id":"n","note":"Synthetic evidence","verification":"accepted"}}]),
+    );
+    assert!(apply_prepared(&mut db, &p, &c, false).is_err());
+    assert_eq!(state(&db).unwrap().1, 0);
+}
+
+#[test]
+fn exchange_creation_requires_a_safe_existing_parent() {
+    let db = database();
+    let unique: String = db
+        .query_row("SELECT lower(hex(randomblob(12)))", [], |r| r.get(0))
+        .unwrap();
+    let root = std::env::temp_dir().join(format!("scheduleos-exchange-{unique}"));
+    fs::create_dir(&root).unwrap();
+    let nested = root.join("missing-parent").join("exchange");
+    db.execute(
+        "UPDATE planning_state SET exchange_directory=?1",
+        [nested.to_string_lossy().as_ref()],
+    )
+    .unwrap();
+    assert!(exchange_directory(&db, &root, true).is_err());
+    assert!(!root.join("missing-parent").exists());
+    let target = root.join("exchange");
+    db.execute("UPDATE planning_state SET exchange_directory=NULL", [])
+        .unwrap();
+    let readonly = exchange_directory(&db, &root, false).unwrap();
+    assert_eq!(readonly, target);
+    assert!(!target.exists());
+    let created = exchange_directory(&db, &root, true).unwrap();
+    assert_eq!(created, target.canonicalize().unwrap());
+    fs::remove_dir(target).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn exchange_junction_is_rejected_before_any_outside_directory_is_created() {
+    use std::os::windows::process::CommandExt;
+    let db = database();
+    let unique: String = db
+        .query_row("SELECT lower(hex(randomblob(12)))", [], |r| r.get(0))
+        .unwrap();
+    let root = std::env::temp_dir().join(format!("scheduleos-junction-{unique}"));
+    let outside = std::env::temp_dir().join(format!("scheduleos-outside-{unique}"));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&outside).unwrap();
+    let link = root.join("link");
+    let quote = |p: &Path| p.to_string_lossy().replace('\'', "''");
+    let command = format!("$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path '{}' -Target '{}' | Out-Null", quote(&link), quote(&outside));
+    let output = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &command])
+        .creation_flags(0x08000000)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let target = link.join("exchange");
+    db.execute(
+        "UPDATE planning_state SET exchange_directory=?1",
+        [target.to_string_lossy().as_ref()],
+    )
+    .unwrap();
+    assert!(exchange_directory(&db, &root, true)
+        .unwrap_err()
+        .contains("符号链接"));
+    assert!(!outside.join("exchange").exists());
+    assert!(write_snapshot(&db, &link).is_err());
+    assert!(!outside.join("snapshot.json").exists());
+    fs::remove_dir(link).unwrap();
+    fs::remove_dir(outside).unwrap();
+    fs::remove_dir(root).unwrap();
+}

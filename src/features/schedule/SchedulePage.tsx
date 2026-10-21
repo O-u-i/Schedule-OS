@@ -1,3 +1,4 @@
+import { useI18n } from "../../shared/i18n";
 import { useMemo, useState } from "react";
 import { ProjectForm } from "../projects/ProjectForm";
 import { ProjectRail } from "../projects/ProjectRail";
@@ -6,6 +7,7 @@ import type { Project } from "../projects/domain";
 import { useProjects } from "../projects/useProjects";
 import { useAnimationsEnabled } from "../settings/useAnimationsEnabled";
 import { MonthCalendar } from "./calendar/MonthCalendar";
+import { CalendarToolbar } from "./calendar/CalendarToolbar";
 import { ArrangeDateDialog } from "./components/ArrangeDateDialog";
 import { DaySchedulePanel } from "./components/DaySchedulePanel";
 import { ProjectDragOverlay } from "./components/ProjectDragOverlay";
@@ -16,6 +18,8 @@ import { useScheduleWorkspace } from "./useScheduleWorkspace";
 import { toErrorMessage } from "../../shared/errors";
 import { useProjectPointerDrag } from "./useProjectPointerDrag";
 import { useProjectFolders } from "../worktree/useProjectFolders";
+import { formatChineseDate } from "../../shared/dates";
+import "./calendar.css";
 
 interface EditorState {
   project: Project;
@@ -25,6 +29,7 @@ interface EditorState {
 }
 
 export function SchedulePage() {
+  const { t, locale } = useI18n();
   const projectsState = useProjects();
   const workspace = useScheduleWorkspace();
   const animationsEnabled = useAnimationsEnabled();
@@ -35,6 +40,7 @@ export function SchedulePage() {
   const [historyProject, setHistoryProject] = useState<Project | null>(null);
   const [actionError, setActionError] = useState("");
   const [dropPulseDate, setDropPulseDate] = useState("");
+  const [quickProjectId, setQuickProjectId] = useState("");
 
   const selectedSchedules = useMemo(
     () => workspace.byDate.get(workspace.selectedDate) ?? [],
@@ -69,7 +75,7 @@ export function SchedulePage() {
   const { dragState, startDrag } = useProjectPointerDrag(onProjectDrop);
 
   const resetProjectProgress = async (project: Project) => {
-    if (!window.confirm(`将“${project.name}”全部工作树节点设为“未开始”，并把进度清零？历史安排会保留。`)) return;
+    if (!window.confirm(t("将“{value0}”全部工作树节点设为“未开始”，并把进度清零？历史安排会保留。", { value0: String(project.name) }))) return;
     setActionError("");
     try {
       await scheduleService.resetProjectProgress(project.id);
@@ -97,24 +103,19 @@ export function SchedulePage() {
   };
 
   return (
-    <div className="schedule-page">
-      <header className="workspace-header">
+    <div className="schedule-page schedule-page--calendar">
+      <header className="workspace-header calendar-page-header">
         <div>
-          <span className="eyebrow">安排</span>
-          <h1>把长期项目推进到每一天</h1>
-          <p>为项目设置当日阶段目标，再用实际进度更新项目的真实状态。</p>
+          <h1>{t("日历与打卡")}</h1>
+          <p>{t("先安排目标，再记录当天的真实结果。")}</p>
         </div>
-        <div className="calendar-toolbar" aria-label="切换月份">
-          <button className="icon-button" onClick={workspace.previousMonth} aria-label="上个月">‹</button>
-          <button className="button button--ghost" onClick={workspace.currentMonth}>今天</button>
-          <strong>{workspace.range.title}</strong>
-          <button className="icon-button" onClick={workspace.nextMonth} aria-label="下个月">›</button>
-        </div>
+        <span className="calendar-page-header__hint">{t("计划与实际，分开记录")}</span>
       </header>
 
       {(workspace.error || projectsState.error || foldersState.error || actionError) && (
         <div className="state-card state-card--error" role="alert">
-          {workspace.error || projectsState.error || foldersState.error || actionError}
+          {t(workspace.error || projectsState.error || foldersState.error || actionError)}
+          <button className="button button--ghost" onClick={() => { setActionError(""); void Promise.all([workspace.reload(), projectsState.reload(), foldersState.reload()]); }}>{t("重新读取")}</button>
         </div>
       )}
 
@@ -132,7 +133,13 @@ export function SchedulePage() {
           onResetProgress={(project) => void resetProjectProgress(project)}
           onPointerDragStart={startDrag}
         />
-        <div className="calendar-workspace">
+        <div className="calendar-workspace" aria-busy={workspace.loading}>
+          <CalendarToolbar anchor={workspace.anchor} minYear={workspace.minYear} maxYear={workspace.maxYear} canPrevious={workspace.canPrevious} canNext={workspace.canNext}
+            onSelectMonth={workspace.selectMonth} onPrevious={workspace.previousMonth} onNext={workspace.nextMonth} onToday={workspace.currentMonth} />
+          <div className="calendar-workspace__status" role="status" aria-live="polite">
+            {workspace.loading ? t("正在读取当前月…") : workspace.error ? t("当前月读取失败，请重试。") : workspace.schedules.some((item) => item.scheduledDate.startsWith(workspace.range.monthKey)) ? t("选择日期查看详情，选择安排进行编辑。") : t("本月还没有安排。选择日期，再从项目列表安排下一步。")}
+          </div>
+          <p className="calendar-mobile-hint">{t("窄屏可横向滚动月历；用方向键移动日期。")}</p>
           <MonthCalendar
             range={workspace.range}
             byDate={workspace.byDate}
@@ -144,6 +151,18 @@ export function SchedulePage() {
             dropPulseDate={dropPulseDate}
             animated={animationsEnabled}
           />
+          <div className="calendar-quick-arrange">
+            <div><strong>{t("安排到选中日期")}</strong><span>{formatChineseDate(workspace.selectedDate, true, locale)}</span></div>
+            <label><span className="sr-only">{t("选择要安排的项目")}</span><select value={quickProjectId} onChange={(event) => setQuickProjectId(event.target.value)} disabled={projectsState.loading || projectsState.projects.length === 0}>
+              <option value="">{t("选择项目")}</option>
+              {projectsState.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+            </select></label>
+            <button className="button button--primary" disabled={!projectsState.projects.some((project) => project.id === quickProjectId)} onClick={() => {
+              const project = projectsState.projects.find((item) => item.id === quickProjectId);
+              if (project) void openForProjectDate(project, workspace.selectedDate);
+            }}>{t("添加或编辑安排")}</button>
+            <p>{t("已有安排会直接打开，不会重复创建。也可以从项目列表选择“安排”。")}</p>
+          </div>
           <DaySchedulePanel
             date={workspace.selectedDate}
             schedules={selectedSchedules}

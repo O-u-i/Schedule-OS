@@ -54,9 +54,6 @@ export const workTreeService = {
     ]);
     if (!project) throw new AppError("项目不存在或已经归档。");
     if (!graph) throw new AppError("项目工作树不存在，请从备份恢复或重新创建项目。");
-    void workTreeRepository.touch(graph.tree.id).catch((error) => {
-      console.warn("更新工作树最近打开时间失败", error);
-    });
     return { project, graph };
   },
 
@@ -209,7 +206,7 @@ export const workTreeService = {
       scheduledDate: date,
       startProgress: currentProgress,
       targetProgress: Math.min(100, currentProgress + 10),
-      note: "来自工作树节点"
+      note: ""
     };
     const id = await scheduleService.create(draft);
     await publishDataChanged("worktree", nodeId);

@@ -1,40 +1,213 @@
 # Soren Schedule OS
 
-Soren Schedule OS 是一款仅供个人使用的 Windows 本地桌面应用。v2.3 为周期项目增加节点推进与逐日打卡两种固定安排模式，并保留统一蛇形工作树和可迁移的本地 ZIP 数据包。
+<p align="center"><img src="public/logo-160.svg" srcset="public/logo-320.svg 2x" alt="Soren Schedule OS" width="160" height="160" /></p>
 
-本项目为满足个人日常使用需求，通过 Vibe Coding 开发。如遇到 Bug，欢迎提交 Issue 反馈，也可以 Fork 本仓库自行修复或完善。
+标志直接采用用户提供的原始 SVG，[原件母版](public/logo.svg)与侧栏、README 和原生图标源逐字节一致，保留透明背景及原始细节，不再描摹、简化或重新采样 SVG。原件约 1.43 MB，本身使用 SVG 容器内嵌 PNG，并非纯矢量路径；保真来自直接保留原件，不宣称位图可以无限放大。Windows PNG/ICO 仅按系统所需尺寸从同一内嵌原图生成。
 
-## v2.3.0 功能
+**简体中文** · [English](#english)
+
+[![GitHub](https://img.shields.io/badge/GitHub-O--u--i%2FSoren--Schedule--OS-181717?logo=github)](https://github.com/O-u-i/Soren-Schedule-OS) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+Soren Schedule OS 是开源、单用户、本地优先的 Windows 计划与进度平台。当前源码版本为 2.3.3，提供目标大纲、连续时间轴、独立每周作息参考与本地计划包：把长期方向落实到项目、行动和每周承诺，同时保留日历、工作树、周期打卡与 ZIP 数据迁移。源码提交与 Windows 安装包发行是不同步骤；请勿把源码版本或浏览器截图当作自己设备的安装验收结果。
+
+本项目最初通过 Vibe Coding 构建；欢迎提交脱敏复现步骤、提出改进或 Fork。它不包含账户、云同步、团队协作、手机端、内置模型执行器、云端 AI 规划、在线服务或复杂通知系统。
+
+## 当前开发能力
+
+- 默认“今日 / 本周”，目标大纲和连续时间轴；同一目标按 1 周、1 月、3 月、1 年、3 年查看
+- 已排期行动与无日期待排期分开；目标范围筛选只改变显示，不移动、删除或重新安排原数据
+- 独立“每周作息参考”：七天固定时段和可调整作息示例，不自动生成任务、周期安排或打卡
+- 目标 → 项目 → 行动，日期区间、工时估计、验收条件、周承诺与固定时段
+- 单次行动可记录固定开始时刻，结束未知不造时长；各计划视图按时刻展示，未知占用保持容量未核验
+- 本地计划包发现、差异预览、风险确认、事务采用与只读快照反馈
+- 主本身份、修订校验和同包幂等，拒绝旧建议静默覆盖人工修改
+- 项目库总览、可收起导航、按需详情面板；画布选择/漫游、缩略图和键盘操作
+- 中文优先，可切换完整英文界面；语言切换不改变业务数据或重挂编辑器，托盘和应用文件对话框标签同步切换
+- 重做月历与日期详情，直接输入年份、选择月份；保留上/下个月和今天，支持键盘选日
+- 原日历、工作树、文件夹、节点和打卡历史继续可访问
+
+计划不是实际完成证据。容量、硬截止和个人成果仍须按来源确认；外部 Agent 可以准备候选包，但不能越过主窗口预览和确认流程。
+
+### 计划视图与参考
+
+- **今日 / 本周**把今天与进行中的安排、未来 7 天的已排期行动、可展开的待排期行动分开；无日期行动不等于本周承诺。
+- **目标大纲 / 时间线**可选目标关联计划、所有项目、未关联目标的旧项目或单个目标及其下级目标。筛选只派生视图，不修改主本。
+- **时间线**沿一根连续轴按日期查看，空间足够时水平排列，空间不足时蛇形折行；节点间距不是时长。未定日期保留在轴外，已知开始不推测结束。
+- **每周作息参考**（`/weekly`）按当前已登记固定时段及有效日期显示七天课表，附可调整的作息示例。上一周、下一周和模板保存均不创建具体任务、周承诺、周期安排或打卡；空白也不表示可用容量。具体打卡任务须在“日历与打卡”中手动添加。
+
+作息模板只在点击“保存参考模板”后写入本机 `localStorage`，不是 SQLite 计划主本；当前不包含在 ZIP 数据迁移包、反馈快照或计划包中。换机或清除应用界面存储后，需要重新设置。模板不安排服药时间，服药遵医嘱。
+
+
+<a id="screenshots"></a>
+
+## 界面截图
+
+截图均采用合成演示数据，不含私人计划、健康资料或真实数据库。浏览器预览不等于 Windows 安装、原生桌面运行或真实数据升级验收。
+
+### 连续时间轴 · 2026-10-21
+
+以下是 2.3.3 开发中的真实时间轴组件浏览器预览，不是设计稿。宽度不足时同一条轴连续折行；[水平单行示例](docs/screenshots/timeline-straight-zh.png)展示空间充足时的布局。节点间距不代表实际时长。
+
+![连续时间轴：按日期蛇形折行，无日期行动单独保留（合成演示数据）](docs/screenshots/timeline-zh.png)
+
+### 每周作息参考 · 2026-10-21
+
+以下是 2.3.3 开发源码中的真实每周参考组件浏览器截图，使用虚构课程与作息示例，不是个人课表、已采用计划或真实主本。固定时段与可调整示例分开显示；短时段保留完整时间，长标题可打开只读详情。查看和保存参考模板不会生成任务或打卡，也不代表 Windows 已安装或通过原生桌面验收。
+
+![每周作息参考：七天固定时段与可调整示例（2026-10-21，2.3.3 浏览器合成数据）](docs/screenshots/weekly-reference-zh.png)
+
+### 既有应用界面 · 2026-10-20
+
+以下三张图来自 2.3.1 开发源码的真实浏览器界面，使用当前原始 SVG 和内存合成数据。已检查直接跳转年份及英文切换；这些历史截图不冒充 2.3.3 完整应用验收。
+
+### 今日与本周
+
+![今日与本周：行动、容量与本地计划交换（合成演示数据）](docs/screenshots/planning-zh.png)
+
+### 日历与直接选年
+
+![日历：直接输入年份、选择月份与查看日期安排（合成演示数据）](docs/screenshots/calendar-zh.png)
+
+### 项目与画布
+
+![项目与画布：项目库、关系与行动路径（合成演示数据）](docs/screenshots/workspace-zh.png)
+
+## 保留的 v2.3.0 能力
 
 - 长期项目创建、编辑、状态、颜色和归档
-- 月历同日最多直接显示 6 个项目，选中日期详情和原生拖放安排
-- 18 种颜色预设和任意颜色取色器
-- 每个项目自动拥有一个默认工作树，使用统一动态路由
-- 扁平项目文件夹、拖放归类、等权平均进度和独立文件夹工作树
-- 文件夹项目节点先后连线、稳定拓扑排序、蛇形自动布局、锁定与归位
-- 安排区项目搜索、工作树文件夹同步和文件夹折叠状态记忆
-- 矩形节点、六种关系连线、缩放、平移、多选和自动布局
-- 节点编辑、复制、删除、会话内 Undo/Redo 和数据库自动保存
-- 平均节点与节点权重两种自动进度模式
-- 节点安排到日历，桌面缩略窗显示节点标题和项目自动进度
-- 安排实际节点状态与工作树双向同步，并支持项目进度一键清零
-- 周期项目可选择节点模式或打卡模式；打卡模式逐节点记录完成、未完成和未记录
-- 打卡工作树使用未开始/进行中生命周期，并按全部到期项计算累计打卡率
-- 同项目同日唯一安排，重复拖放直接打开已有安排
-- 起始、目标和实际进度管理
-- 下一次计划、下一目标和最新实际进度
-- 进度提交历史
-- 可关闭的轻量进度动画
-- 桌面缩略窗口、始终置顶、位置记忆和快速提交
-- 系统托盘与 Windows 开机自启动
-- SQLite 本地持久化、ZIP 数据迁移包和完整性校验恢复
+- 月历选中日期详情、原生拖放、同项目同日唯一安排
+- 18 种颜色预设与自定义颜色
+- 项目与文件夹工作树、拓扑排序、蛇形布局、锁定和归位
+- 节点、六种关系连线、缩放、平移、多选和自动布局
+- 节点编辑、复制、删除、会话内撤销/重做和自动保存
+- 平均节点与节点权重进度模式，节点与日历状态双向同步
+- 周期项目节点推进或逐日打卡，累计打卡率与未记录状态
+- 进度历史、下一目标、桌面缩略窗和快速提交
+- 系统托盘、始终置顶、位置记忆和 Windows 开机自启动
+- SQLite 本地持久化、完整性校验恢复和 ZIP 数据迁移
 - NSIS 单用户安装包
 
-本项目不包含账户、云同步、团队协作、手机端、AI 规划、在线服务或复杂通知系统。
-
-## 开发
+## 开发与检查
 
 需要 Node.js 22、Rust stable MSVC、Visual Studio C++ Build Tools、Windows SDK 和 WebView2。
+
+```powershell
+npm.cmd install
+node scripts/verify-brand.mjs
+npm.cmd test
+npm.cmd run typecheck
+npm.cmd run lint
+npm.cmd run build
+cargo test --manifest-path src-tauri/Cargo.toml
+npm.cmd run tauri dev
+```
+
+生成生产安装包：
+
+```powershell
+npm.cmd run tauri -- build --bundles nsis
+```
+
+构建、安装、人工验收和发布是不同状态；仅有构建成功不证明托盘、桌面缩略窗或个人数据升级已经人工验收。
+
+### 旧数据读取修复（2.3.1 开发构建）
+
+旧节点的扩展元数据即使不是合法 JSON，也不再阻断整个计划页和反馈快照。应用保留原文并显示警告；受影响节点在计划编辑器中暂只读，正常节点仍可使用，容量不冒充已核验。ZIP 数据包通过“设置 → 数据迁移与恢复”选择，不是双击后直接作为项目打开。无法解析元数据的画布禁止旧整图撤销 / 重做，以免原文被空对象覆盖；不涉及元数据的普通画布编辑、投入和证据记录仍可继续。升级不会自动采用候选计划，也不会自动清空或修补元数据。构建成功不等于安装或原生桌面验收。
+
+### 修订稳定性（2.3.2 开发工作树）
+
+schema v12 以追加迁移修正周期生成的空更新：重复读取已生成的周期日期，且累计进度投影未变化时，不再仅为刷新时间戳而增加主本修订。仅打开工作树也不再写入最近打开时间。日历与缩略窗仍可能按已有周期规则补齐新的安排或打卡明细；这些真实新增仍增长修订，不会取消或删除已生成记录。因此日历并非完全只读；新增数据后，旧快照或候选包仍须重新读取和预览。此说明描述当前源码，不作为 2.3.2 安装验收结论。
+
+## 数据与本地计划桥
+
+业务数据库位于 Tauri AppConfig 目录下的 `personal-schedule-os.sqlite3`。SQLite 是已采用计划与实际记录的唯一主本，文件快照不是第二个可写主本。
+
+- v3 为旧项目幂等创建默认工作树；v8 增加文件夹和关系。
+- v9 增加安排节点状态快照与原子进度重置。
+- v10 增加周期打卡、明细和累计打卡率投影。
+- v11 增加薄目标层、行动计划字段、周承诺、容量、固定约束、追加证据和计划包修订机制；旧 Task 仅留在 legacy 表，不重新引入独立任务产品。
+- v12 修正重复周期生成的无变化项目更新，保留真实新增安排、打卡明细和既有实际记录。
+
+升级前保留一致性备份。设置页导出 ZIP 数据包；恢复先校验格式、SQLite 完整性、schema 和必要表，校验失败不覆盖主本。不要手工编辑活动数据库或删除迁移。
+
+新计划入口：
+
+1. 在“今日 / 本周”看近期行动，在“目标大纲”和“时间线”查看跨度关系。
+2. 主窗口配置一个现有本地交换目录并导出快照；外部规划者读取快照，不直接改 SQLite。
+3. 将 `*.plan.json` 候选包放入交换目录，刷新、预览差异，确认风险后采用。预览不是写入。
+4. 采用重新核对主本与修订，成功后反馈快照；旧界面修改使旧快照失效，应先刷新。
+5. 用户记录实际完成与证据，不把未来目标或导入成功当作实际成果。
+
+协议与边界见 [本地计划桥](docs/planning-bridge.md)。个人计划、健康资料、数据库、交换目录内容和 Agent 规则应在仓库外或明确忽略的路径；公共测试只用合成数据。
+
+## 原日历与工作树
+
+1. 日历顶部可直接输入 1900–9998 年，按 Enter 或点击“前往”跳转；月份下拉也可立即跳转，无需逐月跨年。Esc 取消未确认年份，原上/下个月和“今天”仍可用。
+2. 从日历或工作树新建同一个项目。
+3. 从“项目与画布”的项目库打开项目；选择模式下双击空白画布，或点击新建节点。
+4. 拖动连接点建立关系，在节点详情修改状态、日期和安排。
+5. 实际节点状态和项目进度按既有 tracking mode 更新。
+6. 切换“漫游”或按住 Space / Shift 拖动画布；锁定布局仍可查看节点，禁止结构与几何修改。
+7. `Ctrl+Z` 撤销、`Ctrl+Shift+Z` 重做、`Ctrl+D` 复制、`Delete` 删除前确认。
+
+完整设计、迁移策略、快捷键与限制见 [工作树架构](docs/worktree-architecture.md)。
+
+## 贡献与许可
+
+通过 [GitHub Issues](https://github.com/O-u-i/Soren-Schedule-OS/issues) 反馈复现步骤、预期结果、版本和脱敏日志。不要上传真实个人数据库、健康资料、密钥或未经许可原文。提交前运行上述检查；发布还需 Windows NSIS 构建与实际桌面验收。
+
+源码采用 [MIT](LICENSE)，仅适用于权利人有权授权的内容。第三方依赖保留各自许可，见 [第三方说明](THIRD_PARTY_NOTICES.md)。没有托管第三方网站的私有组件或素材。
+
+
+---
+
+## English
+
+The logo uses the user-supplied original SVG directly. The [master](public/logo.svg), sidebar, README and native SVG source are byte-identical, preserving the original detail and transparent background without retracing, simplification or resampling the SVG. The approximately 1.43 MB original embeds a PNG inside an SVG container; it is not path-only vector artwork. Fidelity comes from keeping the source unchanged, not from a claim of unlimited raster resolution. Windows PNG/ICO sizes are derived only from that same embedded original image.
+
+Soren Schedule OS is an open-source, single-user, local-first **Windows planning and progress workspace**. The current source version is 2.3.3, with goal outlines, a continuous timeline, an independent weekly reference and a local plan-package bridge, while preserving the calendar, project canvases, recurring check-ins and ZIP data migration. A source commit and a Windows installer release are separate steps; neither a source version nor a browser screenshot establishes installation acceptance on your device.
+
+The app started as a Vibe Coding project. Sanitized bug reports, improvements and forks are welcome. It has no accounts, cloud sync, collaboration, mobile app, embedded model runner, cloud AI planning, online services or complex notification system.
+
+### Current workspace
+
+- Today / This week, goal outline and continuous timeline; **one week, one month, three months, one year and three years** are views of the same plan.
+- Scheduled actions and undated backlog remain separate; goal-scope filters affect the view without moving, deleting or rescheduling data.
+- A separate weekly reference shows seven days of fixed periods and adjustable routine examples without generating tasks, recurring schedules or check-ins.
+- Goal → Project → Action, date ranges, effort estimates, acceptance criteria, weekly commitments and fixed constraints.
+- One-off actions support fixed starts without invented end times. Planning views show and sort these starts; unknown occupancy keeps capacity unverified.
+- Local package discovery, real before/after previews, risk confirmation, transactional adoption and read-only feedback snapshots.
+- Master identity, revision checks and same-package idempotency prevent stale proposals from silently overwriting human edits.
+- Project library, collapsible navigation, on-demand inspectors, selection/pan controls, minimap and keyboard actions.
+- Redesigned month calendar with direct year entry (1900–9998), a month selector, Previous/Next/Today controls and keyboard date navigation.
+- **Chinese by default, with English UI switching.** Changing language does not modify business data or remount the editor. User-authored names and descriptions are not translated.
+- Original calendar, folders, nodes, recurring check-ins and history remain accessible.
+
+A plan is not completion evidence. Confirm capacity, hard deadlines and personal outcomes against their sources. External agents prepare proposals; they cannot bypass the main window's preview and confirmation.
+
+### Planning views and references
+
+- **Today / This week** separates today's and ongoing actions, scheduled actions in the next seven days, and a collapsible undated backlog. Undated work is not a commitment to complete it this week.
+- **Goal outline / Timeline** can show goal-linked plans, all projects, legacy projects without a goal, or one goal with its descendants. Scope selection derives a view only; it does not change the master.
+- **Timeline** follows one continuous date-ordered axis: horizontal when space allows, with serpentine wrapping when it does not. Node spacing is not elapsed time. Undated actions stay outside the axis, and a known start never invents an end.
+- **Weekly reference** (`/weekly`) displays seven days of registered fixed periods within their effective dates, alongside adjustable routine examples. Week navigation and template saving create no tasks, weekly commitments, recurring schedules or check-ins. Blank space does not prove available capacity; add specific check-in tasks manually in **Calendar & check-ins**.
+
+The routine template is saved to this device's `localStorage` only after **Save reference template**. It is not part of the SQLite plan master, ZIP data migration package, feedback snapshot or plan package. Set it again after changing devices or clearing application UI storage. The template does not schedule medication; follow the prescriber's instructions.
+
+
+### Screenshots
+
+The [screenshots](#screenshots) use synthetic data only, with no personal plans, health information or real database content. The continuous timeline images were captured from the actual component in a browser on 2026-10-21 during 2.3.3 development, including [horizontal](docs/screenshots/timeline-straight-zh.png) and [serpentine](docs/screenshots/timeline-zh.png) layouts. The [weekly reference screenshot](docs/screenshots/weekly-reference-zh.png) was captured from the actual 2.3.3 development component in a browser on 2026-10-21, using fictional courses and routine examples—not a personal timetable, adopted plan or live master. Fixed periods and suggestions remain distinct; short periods keep the full time visible, and long titles open read-only details. Viewing or saving a reference generates no tasks or check-ins and does not establish native installation or desktop acceptance. The three existing application screenshots were captured on 2026-10-20 from 2.3.1 development source: Today / This week, direct year-and-month calendar navigation, and Projects & canvas. Those retain their original provenance and the current original SVG; direct year navigation and English UI switching were checked. Browser previews do not establish Windows installation, native desktop runtime or real-data upgrade acceptance.
+
+### Preserved desktop features
+
+Projects support names, descriptions, status, 18 color presets, custom colors and archiving. The calendar supports date details, native drag-and-drop and one schedule per project per day. Canvases support nodes, six relationship types, zoom, pan, selection, automatic layout, copying and confirmed deletion. Session Undo/Redo is protected on graphs with planning references.
+
+Progress uses equal or weighted nodes, or cumulative daily check-ins for recurring projects. Future targets and planning containers are not actual progress. Desktop features include history, a compact widget, tray controls, always-on-top, position memory, an optional Windows startup setting, SQLite persistence, integrity-checked ZIP restore and a per-user NSIS installer.
+
+### Development and verification
+
+Requires Node.js 22, Rust stable MSVC, Visual Studio C++ Build Tools, Windows SDK and WebView2.
 
 ```powershell
 npm.cmd install
@@ -42,28 +215,52 @@ npm.cmd test
 npm.cmd run typecheck
 npm.cmd run lint
 npm.cmd run build
+cargo test --manifest-path src-tauri/Cargo.toml
 npm.cmd run tauri dev
 ```
 
-生成生产安装包：
+Build an installer:
 
 ```powershell
-npm.cmd run tauri build -- --bundles nsis
+npm.cmd run tauri -- build --bundles nsis
 ```
 
-## 数据
+Build success, installation, human desktop acceptance and publication are separate. A successful build alone does not verify tray/widget behavior or a real personal database upgrade.
 
-业务数据库位于 Tauri AppConfig 目录下的 `personal-schedule-os.sqlite3`。v3 migration 为旧项目幂等创建默认工作树；v8 只追加项目文件夹、成员和文件夹连线表；v9 增加安排节点状态快照与原子进度重置；v10 增加周期打卡模式、打卡明细和累计打卡率投影。任务旧模型仍只在 `legacy_tasks` 中保留用于迁移审计。
+### Legacy-data reading fix (2.3.1 development build)
 
-关键数据库升级前，应用会生成 `personal-schedule-os.pre-v3.sqlite3`、`personal-schedule-os.pre-v9.sqlite3` 或 `personal-schedule-os.pre-v10.sqlite3` 安全副本。设置页可导出 ZIP 数据包，包内以单层结构保存数据库、界面状态、清单和说明；恢复时会校验 ZIP 格式、SQLite 完整性、schema version 和必要数据表，恢复失败不会覆盖当前数据库。旧版 `.sqlite3` 备份仍可恢复。
+Malformed extension metadata on a legacy node no longer blocks the whole plan workspace or feedback snapshot. Raw metadata is preserved and flagged; affected nodes are read-only in the plan editor, normal nodes remain usable, and capacity stays unverified when timing is unknown. Select a ZIP data package through **Settings → Data migration and restore** rather than opening it as a project by double-clicking. Whole-graph canvas Undo/Redo is blocked when raw metadata cannot be parsed, preventing replacement with an empty object; ordinary canvas edits that do not rewrite metadata, effort and evidence records remain available. Upgrading does not adopt candidate plans or silently clear or repair metadata. A successful build does not establish installation or native desktop acceptance.
 
-## 快速使用
+### Revision stability (2.3.2 development tree)
 
-1. 在“安排”或“工作树”中新建项目；两个入口创建的是同一个 Project。
-2. 打开“工作树”，从左侧选择项目。双击空白画布或点“＋ 节点”。
-3. 从节点右侧连接点拖到另一节点左侧连接点；选中连线可修改关系。
-4. 在右侧把节点状态改为“已完成”，项目进度会自动更新。
-5. 在节点详情选择日期并创建安排，安排区和桌面缩略窗会同步显示。
-6. `Ctrl+Z` 撤销，`Ctrl+Shift+Z` 重做，`Ctrl+D` 复制，`Delete` 删除（删除前确认）。
+Append-only schema v12 fixes no-op updates during recurring generation: rereading already-generated dates no longer advances the master revision merely to refresh a project timestamp when its cumulative progress projection is unchanged. Merely opening a work tree no longer writes its last-opened timestamp. The calendar and widget may still materialize new schedules or check-in items under existing recurrence rules. Those real additions still advance the revision; existing generated records are not cancelled or deleted. The calendar is therefore not wholly read-only, and new data still requires a fresh snapshot or package preview. This describes current source behavior, not installation acceptance of 2.3.2.
 
-完整设计、迁移策略、快捷键、已知限制与扩展方式见 [工作树架构](docs/worktree-architecture.md)。
+### Data and local planning bridge
+
+The database is `personal-schedule-os.sqlite3` under Tauri's AppConfig directory. SQLite is the only master for adopted plans and actuals. Snapshots are not a second writable master.
+
+Migrations are append-only: v3 added default project trees; v8 folders and relationships; v9 node status snapshots and atomic progress resets; v10 daily check-ins and their projections. v11 adds a thin goal layer, action planning fields, commitments, capacity, fixed constraints, append-only evidence and package revision checks. v12 suppresses unchanged project updates during repeated recurring generation while retaining real new schedules, check-in items and existing actual records. Legacy Task tables are preserved, not revived as a separate task product.
+
+Keep a consistent backup before upgrading. Settings exports ZIP packages; restore validates format, SQLite integrity, schema and required tables before replacing the master. Never edit an active database manually or delete migrations.
+
+1. Review immediate actions in Today / This week and broader direction in the outline or timeline.
+2. Configure an existing local exchange directory in the main window and export a fresh snapshot. External planners read it, not SQLite.
+3. Place `*.plan.json` proposals in that directory. Refresh, preview differences and explicitly confirm risks before adoption. Preview does not write plan data.
+4. Adoption rechecks identity and revision, then returns an updated feedback snapshot. Refresh after human edits.
+5. Record real completion and evidence yourself; importing a plan does not complete it.
+
+See the [local bridge protocol](docs/planning-bridge.md). Keep personal plans, health documents, databases, exchange contents and agent rules outside Git. Public tests use synthetic data only.
+
+### Canvas workflow
+
+In the calendar, enter any year from 1900 to 9998 and press Enter or select **Go**. Choose a month directly without paging through intervening months. Escape cancels an unconfirmed year; previous/next month and **Today** remain available.
+
+Open a project from **Projects & canvas**. In selection mode, double-click blank space or use the create-node action. Connect node handles, then edit status, dates and schedule links in the inspector. Use the pan button or hold **Space / Shift** to move around. A locked layout still permits inspection but blocks structural and geometric edits.
+
+`Ctrl+Z` undoes, `Ctrl+Shift+Z` redoes, `Ctrl+D` duplicates; `Delete` requires confirmation. Planning-linked graphs protect legacy whole-graph Undo/Redo. Node and calendar results continue to respect the project's tracking mode. See [canvas architecture](docs/worktree-architecture.md).
+
+### Contributing and license
+
+Use [GitHub Issues](https://github.com/O-u-i/Soren-Schedule-OS/issues) with reproduction steps, expected behavior, version and sanitized logs. Do not upload real databases, health information, secrets or unlicensed originals. Run the checks above; a release also needs a Windows NSIS build and actual desktop acceptance.
+
+Source is [MIT licensed](LICENSE), only where the rights holder can grant that license. Dependencies retain their own terms; see [third-party notices](THIRD_PARTY_NOTICES.md). Private components and assets from third-party sites are not bundled.

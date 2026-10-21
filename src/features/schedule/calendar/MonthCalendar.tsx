@@ -1,9 +1,10 @@
+import { useI18n } from "../../../shared/i18n";
 import type { MonthGrid } from "../../../shared/dates";
-import { parseLocalDate, todayKey } from "../../../shared/dates";
+import { addDays, parseLocalDate, toLocalDateKey, todayKey } from "../../../shared/dates";
 import type { ProjectSchedule } from "../domain";
-import type { CSSProperties } from "react";
+import type { CSSProperties, KeyboardEvent } from "react";
 
-const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
+const WEEKDAY_DATES = [5, 6, 7, 8, 9, 10, 11]; // Monday to Sunday in January 2026.
 
 interface MonthCalendarProps {
   range: MonthGrid;
@@ -28,21 +29,37 @@ export function MonthCalendar({
   dropPulseDate,
   animated
 }: MonthCalendarProps) {
+  const { t, locale } = useI18n();
   const today = todayKey();
+  const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: "full" });
+  const weekdayFormat = new Intl.DateTimeFormat(locale, { weekday: "short" });
+  const selectedVisible = range.days.includes(selectedDate);
+  const selectWithKeyboard = (event: KeyboardEvent<HTMLButtonElement>, date: string) => {
+    const offsets: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+    const offset = offsets[event.key];
+    if (offset === undefined) return;
+    const next = toLocalDateKey(addDays(parseLocalDate(date), offset));
+    const button = event.currentTarget.closest(".calendar__grid")?.querySelector<HTMLButtonElement>(`[data-calendar-date="${next}"]`);
+    if (!button) return;
+    event.preventDefault();
+    onSelectDate(next);
+    button.focus();
+  };
 
   return (
     <section
       className={`calendar ${animated ? "is-drag-animated" : ""}`}
-      aria-label={`${range.title}月历`}
+      aria-label={t("{month}月历", { month: new Intl.DateTimeFormat(locale, { year: "numeric", month: "long" }).format(parseLocalDate(`${range.monthKey}-01`)) })}
     >
       <div className="calendar__weekdays">
-        {WEEKDAYS.map((weekday) => <span key={weekday}>周{weekday}</span>)}
+        {WEEKDAY_DATES.map((day) => <span key={day}>{weekdayFormat.format(new Date(2026, 0, day))}</span>)}
       </div>
       <div className="calendar__grid">
         {range.days.map((date) => {
           const items = byDate.get(date) ?? [];
           const currentMonth = date.startsWith(range.monthKey);
           const day = parseLocalDate(date).getDate();
+          const dateLabel = dateFormat.format(parseLocalDate(date));
           return (
             <div
               key={date}
@@ -56,37 +73,48 @@ export function MonthCalendar({
                 date === dropPulseDate ? "is-drop-pulse" : ""
               ].filter(Boolean).join(" ")}
               data-schedule-date={date}
+              data-drop-label={t("释放以安排")}
               onClick={() => onSelectDate(date)}
             >
               <button
                 className="calendar-day__number"
-                aria-label={`选择 ${date}`}
+                data-calendar-date={date}
+                aria-label={t("选择 {date}", { date: dateLabel })}
+                aria-pressed={date === selectedDate}
+                aria-current={date === today ? "date" : undefined}
+                tabIndex={date === selectedDate || (!selectedVisible && date === `${range.monthKey}-01`) ? 0 : -1}
+                onKeyDown={(event) => selectWithKeyboard(event, date)}
                 onClick={(event) => {
                   event.stopPropagation();
                   onSelectDate(date);
                 }}
               >
-                {day}
+                <time dateTime={date}>{day}</time>
               </button>
+              {items.length > 0 && <span className="calendar-day__count"><span aria-hidden="true">{items.length}</span><span className="sr-only">{t("{count} 项安排", { count: items.length })}</span></span>}
               <div className="calendar-day__items">
-                {items.slice(0, 6).map((schedule) => (
+                {items.slice(0, 6).map((schedule) => {
+                  const checkin = schedule.recurrenceTrackingMode === "checkin";
+                  const submitted = schedule.status === "submitted";
+                  const count = checkin ? submitted ? schedule.checkInItems.filter((item) => item.result === "completed").length : schedule.checkInItems.length : submitted ? schedule.actualNodeIds.length : schedule.targetNodeIds.length;
+                  return (
                   <button
                     key={schedule.id}
-                    className={`schedule-chip schedule-chip--${schedule.projectColor}`}
+                    className={`schedule-chip ${submitted ? "is-submitted" : ""}`}
                     style={{ "--chip": schedule.projectColor } as CSSProperties}
-                    title={schedule.recurrenceTrackingMode === "checkin"
-                      ? `${schedule.projectName}：周期打卡 ${schedule.checkInItems.length} 项`
-                      : `${schedule.projectName}：今日目标 ${schedule.targetNodeIds.length} 个节点`}
+                    aria-label={t("打开 {name} 的安排：{date}", { name: schedule.projectName, date: dateLabel })}
+                    title={t(submitted ? "{name}：已记录 {count} 项实际结果" : "{name}：{count} 项当日目标", { name: schedule.projectName, count })}
                     onClick={(event) => {
                       event.stopPropagation();
                       onOpenSchedule(schedule);
                     }}
                   >
-                    <span>{schedule.isRecurring ? "↻ " : ""}{schedule.projectName}</span>
-                    <strong>{schedule.status === "submitted" ? `${schedule.actualNodeIds.length}✓` : `${schedule.targetNodeIds.length} 节点`}</strong>
+                    <span className="schedule-chip__name">{schedule.projectName}</span>
+                    <strong>{submitted && <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7" /></svg>}{t(checkin ? "{count} 项" : "{count} 节点", { count })}</strong>
                   </button>
-                ))}
-                {items.length > 6 && <span className="calendar-day__more">+{items.length - 6}</span>}
+                  );
+                })}
+                {items.length > 6 && <button className="calendar-day__more" aria-label={t("查看另外 {count} 项安排", { count: items.length - 6 })} onClick={(event) => { event.stopPropagation(); onSelectDate(date); }}>+{items.length - 6}</button>}
               </div>
             </div>
           );

@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import { useEffect, useRef, type PropsWithChildren } from "react";
 
 interface ModalProps extends PropsWithChildren {
@@ -6,12 +7,15 @@ interface ModalProps extends PropsWithChildren {
 }
 
 export function Modal({ title, onClose, children }: ModalProps) {
+  const { t } = useI18n();
   const dialogRef = useRef<HTMLElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") closeRef.current();
     };
     document.addEventListener("keydown", onKeyDown);
     requestAnimationFrame(() => {
@@ -21,7 +25,7 @@ export function Modal({ title, onClose, children }: ModalProps) {
       document.removeEventListener("keydown", onKeyDown);
       previous?.focus();
     };
-  }, [onClose]);
+  }, []);
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
@@ -35,7 +39,7 @@ export function Modal({ title, onClose, children }: ModalProps) {
       >
         <header className="modal__header">
           <h2 id="modal-title">{title}</h2>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭">
+          <button type="button" className="icon-button" onClick={onClose} aria-label={t("关闭")}>
             ×
           </button>
         </header>

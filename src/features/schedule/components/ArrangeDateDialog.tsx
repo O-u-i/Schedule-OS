@@ -1,3 +1,4 @@
+import { useI18n } from "../../../shared/i18n";
 import { useState, type FormEvent } from "react";
 import type { Project } from "../../projects/domain";
 import { Modal } from "../../../shared/components/Modal";
@@ -15,9 +16,10 @@ export function ArrangeDateDialog({
   onClose,
   onChoose
 }: ArrangeDateDialogProps) {
+  const { t } = useI18n();
   const [date, setDate] = useState(initialDate);
   return (
-    <Modal title={`安排「${project.name}」`} onClose={onClose}>
+    <Modal title={t("安排「{value0}」", { value0: String(project.name) })} onClose={onClose}>
       <form
         className="form"
         onSubmit={(event: FormEvent) => {
@@ -26,12 +28,12 @@ export function ArrangeDateDialog({
         }}
       >
         <label className="field field--full">
-          <span>安排日期</span>
+          <span>{t("安排日期")}</span>
           <input autoFocus type="date" required value={date} onChange={(event) => setDate(event.target.value)} />
         </label>
         <footer className="form__actions">
-          <button type="button" className="button button--ghost" onClick={onClose}>取消</button>
-          <button type="submit" className="button button--primary">继续设置目标</button>
+          <button type="button" className="button button--ghost" onClick={onClose}>{t("取消")}</button>
+          <button type="submit" className="button button--primary">{t("继续设置目标")}</button>
         </footer>
       </form>
     </Modal>

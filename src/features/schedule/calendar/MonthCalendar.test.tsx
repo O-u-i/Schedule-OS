@@ -1,5 +1,6 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "../../../shared/i18n";
 import { monthGrid } from "../../../shared/dates";
 import { MonthCalendar } from "./MonthCalendar";
 import type { ProjectSchedule } from "../domain";
@@ -32,6 +33,8 @@ function schedule(index: number): ProjectSchedule {
     updatedAt: "2026-07-01T00:00:00.000Z"
   };
 }
+
+afterEach(() => localStorage.removeItem("scheduleos.locale"));
 
 describe("MonthCalendar drag feedback", () => {
   it("marks every date as a target and raises the hovered date", () => {
@@ -97,5 +100,34 @@ describe("MonthCalendar drag feedback", () => {
     expect(screen.getByText("+1")).toBeInTheDocument();
     screen.getByText("项目4").click();
     expect(onOpenSchedule).toHaveBeenCalledWith(expect.objectContaining({ id: "schedule-4" }));
+  });
+
+  it("supports arrow-key date selection and announces the selected day", () => {
+    const onSelectDate = vi.fn();
+    render(<MonthCalendar range={monthGrid(new Date(2026, 6, 15))} byDate={new Map()} selectedDate="2026-07-27" onSelectDate={onSelectDate} onOpenSchedule={vi.fn()} dragging={false} pointerOverDate="" dropPulseDate="" animated={false} />);
+    const selected = screen.getByRole("button", { pressed: true });
+    fireEvent.keyDown(selected, { key: "ArrowRight" });
+    expect(onSelectDate).toHaveBeenCalledWith("2026-07-28");
+    expect(screen.getByRole("button", { name: /7月28日/ })).toHaveFocus();
+  });
+  it.each(["zh-CN", "en"])("renders localized weekdays and an actual leap day in %s", (locale) => {
+    localStorage.setItem("scheduleos.locale",locale);
+    const range=monthGrid(new Date(2032,1,1),locale);
+    const { container }=render(<I18nProvider><MonthCalendar range={range} byDate={new Map()} selectedDate="2032-02-29" onSelectDate={vi.fn()} onOpenSchedule={vi.fn()} dragging={false} pointerOverDate="" dropPulseDate="" animated={false} /></I18nProvider>);
+    const weekdays=Array.from(container.querySelectorAll(".calendar__weekdays span"), element => element.textContent);
+    expect(weekdays).toEqual(locale === "en" ? ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"] : ["周一","周二","周三","周四","周五","周六","周日"]);
+    expect(screen.getByRole("button",{ pressed:true })).toHaveTextContent("29");
+    expect(screen.getByRole("region")).toHaveAccessibleName(locale === "en" ? "Calendar for February 2032" : "2032年2月月历");
+  });
+  it("moves between weeks with keyboard without escaping the visible grid", () => {
+    const range=monthGrid(new Date(2032,1,1)); const select=vi.fn();
+    const { container }=render(<MonthCalendar range={range} byDate={new Map()} selectedDate="2032-02-29" onSelectDate={select} onOpenSchedule={vi.fn()} dragging={false} pointerOverDate="" dropPulseDate="" animated={false} />);
+    const selected=screen.getByRole("button",{ pressed:true });
+    fireEvent.keyDown(selected,{key:"ArrowUp"}); expect(select).toHaveBeenLastCalledWith("2032-02-22");
+    expect(container.querySelector('[data-calendar-date="2032-02-22"]')).toHaveFocus();
+    fireEvent.keyDown(selected,{key:"ArrowDown"}); expect(select).toHaveBeenLastCalledWith("2032-03-07");
+    select.mockClear();
+    fireEvent.keyDown(container.querySelector('[data-calendar-date="'+range.start+'"]')!,{key:"ArrowLeft"});
+    expect(select).not.toHaveBeenCalled();
   });
 });

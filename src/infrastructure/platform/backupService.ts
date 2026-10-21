@@ -4,6 +4,19 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { closeDatabase, getDatabase } from "../database/client";
 import { AppError } from "../../shared/errors";
 
+export interface BackupDialogLabels {
+  exportTitle: string;
+  restoreTitle: string;
+  packageName: string;
+  legacyName: string;
+}
+const DEFAULT_DIALOG_LABELS: BackupDialogLabels = {
+  exportTitle: "导出 Personal Schedule OS 数据包",
+  restoreTitle: "选择 Personal Schedule OS 数据包或旧版备份",
+  packageName: "Personal Schedule OS 数据包",
+  legacyName: "旧版 SQLite 备份"
+};
+
 function backupFilename(): string {
   const value = new Date();
   const date = [
@@ -65,11 +78,11 @@ function restoreErrorDetail(error: unknown): string {
 }
 
 export const backupService = {
-  async createDataPackage(): Promise<boolean> {
+  async createDataPackage(labels: BackupDialogLabels = DEFAULT_DIALOG_LABELS): Promise<boolean> {
     const destination = await save({
-      title: "导出 Personal Schedule OS 数据包",
+      title: labels.exportTitle,
       defaultPath: backupFilename(),
-      filters: [{ name: "Personal Schedule OS 数据包", extensions: ["zip"] }]
+      filters: [{ name: labels.packageName, extensions: ["zip"] }]
     });
     if (!destination) return false;
 
@@ -90,14 +103,14 @@ export const backupService = {
     }
   },
 
-  async chooseRestoreFile(): Promise<string | null> {
+  async chooseRestoreFile(labels: BackupDialogLabels = DEFAULT_DIALOG_LABELS): Promise<string | null> {
     const selected = await open({
-      title: "选择 Personal Schedule OS 数据包或旧版备份",
+      title: labels.restoreTitle,
       multiple: false,
       directory: false,
       filters: [
-        { name: "Personal Schedule OS 数据包", extensions: ["zip"] },
-        { name: "旧版 SQLite 备份", extensions: ["sqlite3"] }
+        { name: labels.packageName, extensions: ["zip"] },
+        { name: labels.legacyName, extensions: ["sqlite3"] }
       ]
     });
     return typeof selected === "string" ? selected : null;

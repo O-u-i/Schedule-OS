@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+mod planning;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -26,7 +27,7 @@ const PACKAGE_MANIFEST_FILE: &str = "manifest.json";
 const PACKAGE_UI_STATE_FILE: &str = "ui-state.json";
 const PACKAGE_README_FILE: &str = "README.txt";
 const PACKAGE_FORMAT: &str = "personal-schedule-os-data-package";
-const PACKAGE_SCHEMA_VERSION: u64 = 10;
+const PACKAGE_SCHEMA_VERSION: u64 = 12;
 
 fn validate_restore_database(path: &Path) -> Result<u64, String> {
     let connection = Connection::open_with_flags(
@@ -66,6 +67,13 @@ fn validate_restore_database(path: &Path) -> Result<u64, String> {
         .map_err(|error| format!("无法检查 project_schedules 数据表：{error}"))?;
     if !has_projects || (version >= 2 && !has_schedules) {
         return Err("备份缺少必要的数据表。".into());
+    }
+    if version >= 11 {
+        for table in ["planning_goals", "planning_state", "planning_commitments", "planning_budgets", "planning_constraints", "planning_evidence", "planning_receipts"] {
+            let exists: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)", [table], |row| row.get(0))
+                .map_err(|error| format!("无法检查计划数据表：{error}"))?;
+            if !exists { return Err(format!("备份缺少计划数据表：{table}")); }
+        }
     }
     Ok(version)
 }
@@ -484,10 +492,38 @@ fn apply_staged_restore(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+struct TrayMenuItems {
+    open_main: MenuItem<tauri::Wry>,
+    open_widget: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+fn interface_labels(locale: &str) -> Result<[&'static str; 4], String> {
+    match locale {
+        "zh-CN" => Ok(["打开主窗口", "打开桌面缩略窗", "退出", "今日推进"]),
+        "en" => Ok(["Open main window", "Open desktop widget", "Quit", "Today's focus"]),
+        _ => Err("Unsupported interface language".into()),
+    }
+}
+
+#[tauri::command]
+fn set_interface_locale(app: AppHandle, locale: String) -> Result<(), String> {
+    let [main_label, widget_label, quit_label, widget_title] = interface_labels(&locale)?;
+    let items = app.state::<TrayMenuItems>();
+    items.open_main.set_text(main_label).map_err(|error| error.to_string())?;
+    items.open_widget.set_text(widget_label).map_err(|error| error.to_string())?;
+    items.quit.set_text(quit_label).map_err(|error| error.to_string())?;
+    if let Some(widget) = app.get_webview_window("widget") {
+        widget.set_title(widget_title).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
-    let open_main = MenuItem::with_id(app, "open-main", "打开主窗口", true, None::<&str>)?;
-    let open_widget = MenuItem::with_id(app, "open-widget", "打开桌面缩略窗", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+    let [main_label, widget_label, quit_label, _] = interface_labels("zh-CN").expect("default language");
+    let open_main = MenuItem::with_id(app, "open-main", main_label, true, None::<&str>)?;
+    let open_widget = MenuItem::with_id(app, "open-widget", widget_label, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open_main, &open_widget, &quit])?;
 
     TrayIconBuilder::new()
@@ -516,6 +552,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             }
         })
         .build(app)?;
+    app.manage(TrayMenuItems { open_main, open_widget, quit });
     Ok(())
 }
 
@@ -594,15 +631,29 @@ pub fn run() {
             )),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 11,
+            description: "add_local_planning_bridge",
+            sql: normalized_migration_sql(include_str!("../migrations/0011_planning_bridge.sql")),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 12,
+            description: "stabilize_recurring_reads",
+            sql: normalized_migration_sql(include_str!("../migrations/0012_stable_recurring_reads.sql")),
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()
+        .manage(planning::PlanningBridge::default())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("pre-migration-backup")
                 .setup(|app, _api| {
                     backup_before_v3_migration(app)
                         .and_then(|_| backup_before_v9_migration(app))
                         .and_then(|_| backup_before_v10_migration(app))
+                        .and_then(|_| planning::backup_before_migration(app))
                         .map_err(|error| std::io::Error::other(error).into())
                 })
                 .build(),
@@ -622,6 +673,8 @@ pub fn run() {
             Some(vec!["--autostart"]),
         ))
         .invoke_handler(tauri::generate_handler![
+            planning::handle_plan_request,
+            set_interface_locale,
             show_main_window,
             show_widget_window,
             backup_database,
@@ -675,6 +728,15 @@ mod tests {
             "personal-schedule-os-{}-{nonce}.{suffix}",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn native_interface_labels_use_one_language_and_reject_unknown_locales() {
+        assert_eq!(super::interface_labels("zh-CN").unwrap(), ["打开主窗口", "打开桌面缩略窗", "退出", "今日推进"]);
+        assert_eq!(super::interface_labels("en").unwrap(), ["Open main window", "Open desktop widget", "Quit", "Today's focus"]);
+        assert!(super::interface_labels("en").unwrap().iter().all(|label| label.is_ascii()));
+        assert!(super::interface_labels("fr").is_err());
+        assert!(super::interface_labels("").is_err());
     }
 
     #[test]

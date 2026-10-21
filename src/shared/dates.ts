@@ -54,7 +54,7 @@ export interface MonthGrid {
   title: string;
 }
 
-export function monthGrid(anchor: Date): MonthGrid {
+export function monthGrid(anchor: Date, locale = "zh-CN"): MonthGrid {
   const monthStart = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
   const gridStart = startOfWeek(monthStart);
   const days = Array.from({ length: 42 }, (_, index) =>
@@ -65,7 +65,7 @@ export function monthGrid(anchor: Date): MonthGrid {
     end: days[41],
     days,
     monthKey: `${anchor.getFullYear()}-${String(anchor.getMonth() + 1).padStart(2, "0")}`,
-    title: new Intl.DateTimeFormat("zh-CN", {
+    title: new Intl.DateTimeFormat(locale, {
       year: "numeric",
       month: "long"
     }).format(anchor)
@@ -76,8 +76,8 @@ export function shiftMonth(anchor: Date, amount: number): Date {
   return new Date(anchor.getFullYear(), anchor.getMonth() + amount, 1);
 }
 
-export function formatChineseDate(value: string, withYear = false): string {
-  return new Intl.DateTimeFormat("zh-CN", {
+export function formatChineseDate(value: string, withYear = false, locale = "zh-CN"): string {
+  return new Intl.DateTimeFormat(locale, {
     year: withYear ? "numeric" : undefined,
     month: "long",
     day: "numeric",
@@ -85,8 +85,8 @@ export function formatChineseDate(value: string, withYear = false): string {
   }).format(parseLocalDate(value));
 }
 
-export function formatDateTime(value: string): string {
-  return new Intl.DateTimeFormat("zh-CN", {
+export function formatDateTime(value: string, locale = "zh-CN"): string {
+  return new Intl.DateTimeFormat(locale, {
     month: "numeric",
     day: "numeric",
     hour: "2-digit",
@@ -94,6 +94,6 @@ export function formatDateTime(value: string): string {
   }).format(new Date(value));
 }
 
-export function formatWeekCaption(start: string, end: string): string {
-  return `${formatChineseDate(start, true)} – ${formatChineseDate(end, true)}`;
+export function formatWeekCaption(start: string, end: string, locale = "zh-CN"): string {
+  return `${formatChineseDate(start, true, locale)} – ${formatChineseDate(end, true, locale)}`;
 }

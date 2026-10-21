@@ -1,3 +1,4 @@
+import { useI18n } from "../../shared/i18n";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { ProjectSchedule } from "../schedule/domain";
 import { scheduleService } from "../schedule/scheduleService";
@@ -7,6 +8,7 @@ import { todayKey } from "../../shared/dates";
 import { toErrorMessage } from "../../shared/errors";
 
 export function WidgetPage() {
+  const { t, locale, setLocale } = useI18n();
   const [schedules, setSchedules] = useState<ProjectSchedule[]>([]);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [busy, setBusy] = useState("");
@@ -84,28 +86,29 @@ export function WidgetPage() {
         }}
       >
         <div data-tauri-drag-region>
-          <strong data-tauri-drag-region>今日推进</strong>
-          <span data-tauri-drag-region>{schedules.length} 项安排</span>
+          <strong data-tauri-drag-region>{t("今日推进")}</strong>
+          <span data-tauri-drag-region>{schedules.length} {t(" 项安排")}</span>
         </div>
         <div className="widget-actions">
+          <button className="widget-icon" aria-label={t("切换界面语言")} title={t("切换界面语言")} onClick={() => setLocale(locale === "en" ? "zh-CN" : "en")}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9" /><path d="M3 12h18" /></svg></button>
           <button
             className={`widget-icon ${alwaysOnTop ? "is-active" : ""}`}
             onClick={() => void toggleTop()}
-            aria-label={alwaysOnTop ? "取消始终置顶" : "始终置顶"}
-            title={alwaysOnTop ? "已置顶" : "置顶"}
+            aria-label={alwaysOnTop ? t("取消始终置顶") : t("始终置顶")}
+            title={alwaysOnTop ? t("已置顶") : t("置顶")}
           >
             ◆
           </button>
-          <button className="widget-icon" onClick={() => void windowService.openMain()} aria-label="打开主窗口">↗</button>
-          <button className="widget-icon" onClick={() => void windowService.hideWidget()} aria-label="隐藏">×</button>
+          <button className="widget-icon" onClick={() => void windowService.openMain()} aria-label={t("打开主窗口")}>↗</button>
+          <button className="widget-icon" onClick={() => void windowService.hideWidget()} aria-label={t("隐藏")}>×</button>
         </div>
       </header>
-      {error && <div className="widget-error" role="alert">{error}</div>}
+      {error && <div className="widget-error" role="alert">{t(error)}</div>}
       <main className="widget-list">
         {schedules.length === 0 && (
           <div className="widget-empty">
-            <strong>今天没有安排</strong>
-            <button onClick={() => void windowService.openMain()}>打开安排页</button>
+            <strong>{t("今天没有安排")}</strong>
+            <button onClick={() => void windowService.openMain()}>{t("打开安排页")}</button>
           </div>
         )}
         {schedules.map((schedule) => (
@@ -116,11 +119,11 @@ export function WidgetPage() {
           >
             <div className="widget-item__heading">
               <strong>{schedule.workNodeTitle ?? schedule.projectName}</strong>
-              <span>目标 {schedule.targetNodeIds.length} 个节点</span>
+              <span>{t("目标 ")}{schedule.targetNodeIds.length} {t(" 个节点")}</span>
             </div>
             <div className="widget-item__submit">
               <button disabled={busy === schedule.id} onClick={() => void submit(schedule)}>
-                {busy === schedule.id ? "…" : schedule.status === "submitted" ? "重提目标节点" : "完成目标节点"}
+                {busy === schedule.id ? "…" : schedule.status === "submitted" ? t("重提目标节点") : t("完成目标节点")}
               </button>
             </div>
           </article>

@@ -1,3 +1,4 @@
+import { useI18n } from "../../../shared/i18n";
 import type { ProjectDragState } from "../useProjectPointerDrag";
 import type { CSSProperties } from "react";
 
@@ -8,6 +9,7 @@ export function ProjectDragOverlay({
   state: ProjectDragState;
   animated: boolean;
 }) {
+  const { t } = useI18n();
   if (!state.active || !state.project) return null;
   return (
     <div
@@ -26,7 +28,7 @@ export function ProjectDragOverlay({
       <span className={`project-dot project-dot--${state.project.color}`} />
       <div>
         <strong>{state.project.name}</strong>
-        <span>{state.overDate ? `安排到 ${state.overDate}` : "拖到日历日期"}</span>
+        <span>{state.overDate ? t("安排到 {value0}", { value0: String(state.overDate) }) : t("拖到日历日期")}</span>
       </div>
       <b>{state.project.currentProgress}%</b>
     </div>

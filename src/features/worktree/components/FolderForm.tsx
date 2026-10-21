@@ -1,3 +1,4 @@
+import { useI18n } from "../../../shared/i18n";
 import { useState, type FormEvent } from "react";
 import { Modal } from "../../../shared/components/Modal";
 import { toErrorMessage } from "../../../shared/errors";
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export function FolderForm({ folder, onClose, onSaved }: Props) {
+  const { t } = useI18n();
   const [name, setName] = useState(folder?.name ?? "");
   const [description, setDescription] = useState(folder?.description ?? "");
   const [saving, setSaving] = useState(false);
@@ -33,21 +35,21 @@ export function FolderForm({ folder, onClose, onSaved }: Props) {
   };
 
   return (
-    <Modal title={folder ? "编辑文件夹" : "创建项目文件夹"} onClose={onClose}>
+    <Modal title={folder ? t("编辑文件夹") : t("创建项目文件夹")} onClose={onClose}>
       <form className="form" onSubmit={submit}>
         <label className="field field--full">
-          <span>文件夹名称 *</span>
+          <span>{t("文件夹名称 *")}</span>
           <input autoFocus value={name} maxLength={80} onChange={(event) => setName(event.target.value)} />
         </label>
         <label className="field field--full">
-          <span>说明</span>
+          <span>{t("说明")}</span>
           <textarea rows={3} value={description} onChange={(event) => setDescription(event.target.value)} />
         </label>
-        {error && <div className="form-error" role="alert">{error}</div>}
+        {error && <div className="form-error" role="alert">{t(error)}</div>}
         <footer className="form__actions">
-          <button type="button" className="button button--ghost" onClick={onClose}>取消</button>
+          <button type="button" className="button button--ghost" onClick={onClose}>{t("取消")}</button>
           <button type="submit" className="button button--primary" disabled={saving}>
-            {saving ? "正在保存…" : "保存文件夹"}
+            {saving ? t("正在保存…") : t("保存文件夹")}
           </button>
         </footer>
       </form>

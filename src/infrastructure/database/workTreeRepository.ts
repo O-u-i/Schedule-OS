@@ -10,6 +10,7 @@ import type {
 } from "../../features/worktree/types";
 import { AppError } from "../../shared/errors";
 import { getDatabase } from "./client";
+import { hasPlanningHistory, PLANNING_HISTORY_NOTICE } from "../../features/worktree/utils/planningHistoryGuard";
 
 interface TreeRow {
   id: string;
@@ -43,6 +44,12 @@ interface NodeRow {
   metadata: string;
   schedule_entry_id: string | null;
   scheduled_date: string | null;
+  parent_id: string | null;
+  planned_start: string | null;
+  planned_end: string | null;
+  estimate_minutes: number | null;
+  acceptance_criteria: string;
+  has_planning_references: number;
   created_at: string;
   updated_at: string;
 }
@@ -106,6 +113,12 @@ function mapNode(row: NodeRow): WorkNode {
     metadata: objectJson(row.metadata),
     scheduleEntryId: row.schedule_entry_id,
     scheduledDate: row.scheduled_date,
+    parentId: row.parent_id ?? null,
+    plannedStart: row.planned_start ?? null,
+    plannedEnd: row.planned_end ?? null,
+    estimateMinutes: row.estimate_minutes == null ? null : Number(row.estimate_minutes),
+    acceptanceCriteria: row.acceptance_criteria ?? "",
+    hasPlanningReferences: Boolean(row.has_planning_references),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -128,6 +141,8 @@ function mapEdge(row: EdgeRow): WorkEdge {
 
 const NODE_SELECT = `
   SELECT n.*,
+    (EXISTS(SELECT 1 FROM planning_commitments c WHERE c.node_id=n.id)
+     OR EXISTS(SELECT 1 FROM planning_evidence e WHERE e.node_id=n.id)) AS has_planning_references,
     (SELECT s.id FROM project_schedules s
      WHERE s.work_node_id = n.id AND s.status != 'cancelled'
      ORDER BY s.scheduled_date ASC LIMIT 1) AS schedule_entry_id,
@@ -136,6 +151,7 @@ const NODE_SELECT = `
      ORDER BY s.scheduled_date ASC LIMIT 1) AS scheduled_date
   FROM work_nodes n
 `;
+const GRAPH_METADATA_NOTICE = "此工作树的节点或连线扩展信息无法安全解析。为保留原始数据，已停止整图撤销 / 重做；不涉及扩展信息的节点编辑和画布移动仍可保存。";
 
 export const workTreeRepository = {
   async getByProject(projectId: string): Promise<WorkTreeGraph | null> {
@@ -367,8 +383,24 @@ export const workTreeRepository = {
   },
 
   async replaceGraph(graph: WorkTreeGraph): Promise<void> {
+    if (hasPlanningHistory(graph)) throw new AppError(PLANNING_HISTORY_NOTICE);
+    if ([...graph.nodes, ...graph.edges].some(({ metadata }) => !metadata || typeof metadata !== "object" || Array.isArray(metadata))) throw new AppError(GRAPH_METADATA_NOTICE);
+    const current = await this.getByProject(graph.tree.projectId);
+    if (hasPlanningHistory(current)) throw new AppError(PLANNING_HISTORY_NOTICE);
     const db = await getDatabase();
     try {
+      // mapNode/mapEdge deliberately keep legacy graphs readable. Check the raw
+      // source before a full restore can replace unreadable metadata with {}.
+      const unreadable = await db.select<Array<{ id: string }>>(
+        `SELECT id FROM work_nodes WHERE tree_id = $1
+           AND CASE WHEN json_valid(metadata) THEN json_type(metadata) != 'object' ELSE 1 END
+         UNION ALL
+         SELECT id FROM work_edges WHERE tree_id = $1
+           AND CASE WHEN json_valid(metadata) THEN json_type(metadata) != 'object' ELSE 1 END
+         LIMIT 1`,
+        [graph.tree.id]
+      );
+      if (unreadable.length) throw new AppError(GRAPH_METADATA_NOTICE);
       await db.execute(
         `INSERT INTO work_tree_restore_requests
            (id, tree_id, nodes_json, edges_json, created_at)
@@ -382,6 +414,7 @@ export const workTreeRepository = {
         ]
       );
     } catch (error) {
+      if (error instanceof AppError) throw error;
       throw new AppError("恢复工作树历史失败，原数据未被更改。", error);
     }
   }

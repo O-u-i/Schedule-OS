@@ -1,9 +1,11 @@
-import { lazy, Suspense } from "react";
-import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
+import { useI18n } from "../shared/i18n";
+import { lazy, Suspense, useState } from "react";
+import { createHashRouter, createRoutesFromElements, Navigate, Route, RouterProvider } from "react-router-dom";
 import { SchedulePage } from "../features/schedule/SchedulePage";
 import { SettingsPage } from "../features/settings/SettingsPage";
+import { PlanningPage } from "../features/planning/PlanningPage";
 import { AppShell } from "./AppShell";
-import { ErrorBoundary } from "./ErrorBoundary";
+import { ErrorBoundary, FatalError } from "./ErrorBoundary";
 
 const WorkTreePage = lazy(() =>
   import("../features/worktree/WorkTreePage").then((module) => ({
@@ -16,21 +18,25 @@ const FolderWorkTreePage = lazy(() =>
   }))
 );
 
+function EditorLoading({ folder = false }: { folder?: boolean }) {
+  const { t } = useI18n();
+  return <div className="state-card">{t(folder ? "正在加载文件夹工作树…" : "正在加载工作树编辑器…")}</div>;
+}
+
 export function App() {
-  return (
-    <ErrorBoundary>
-      <HashRouter>
-        <Routes>
-          <Route element={<AppShell />}>
-            <Route index element={<SchedulePage />} />
-            <Route path="work-trees" element={<Suspense fallback={<div className="state-card">正在加载工作树编辑器…</div>}><WorkTreePage /></Suspense>} />
-            <Route path="work-trees/:projectId" element={<Suspense fallback={<div className="state-card">正在加载工作树编辑器…</div>}><WorkTreePage /></Suspense>} />
-            <Route path="work-trees/folders/:folderId" element={<Suspense fallback={<div className="state-card">正在加载文件夹工作树…</div>}><FolderWorkTreePage /></Suspense>} />
+  const [router] = useState(() => createHashRouter(createRoutesFromElements(
+          <Route element={<AppShell />} errorElement={<FatalError />}>
+            <Route index element={<PlanningPage />} />
+            <Route path="plan" element={<PlanningPage view="outline" />} />
+            <Route path="timeline" element={<PlanningPage view="timeline" />} />
+            <Route path="weekly" element={<PlanningPage view="weekly" />} />
+            <Route path="calendar" element={<SchedulePage />} />
+            <Route path="work-trees" element={<Suspense fallback={<EditorLoading />}><WorkTreePage /></Suspense>} />
+            <Route path="work-trees/:projectId" element={<Suspense fallback={<EditorLoading />}><WorkTreePage /></Suspense>} />
+            <Route path="work-trees/folders/:folderId" element={<Suspense fallback={<EditorLoading folder />}><FolderWorkTreePage /></Suspense>} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
-        </Routes>
-      </HashRouter>
-    </ErrorBoundary>
-  );
+  )));
+  return <ErrorBoundary><RouterProvider router={router} /></ErrorBoundary>;
 }

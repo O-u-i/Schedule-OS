@@ -387,7 +387,7 @@ export const projectScheduleRepository = {
         `SELECT n.id FROM work_nodes n
          JOIN work_trees t ON t.id = n.tree_id
          WHERE t.project_id = $1 AND t.view_key = 'default'
-           AND n.status = 'completed'`,
+           AND n.status = 'completed' AND n.node_type <> 'container'`,
         [projectId]
       );
       return completed.map((node) => node.id);
@@ -408,6 +408,7 @@ export const projectScheduleRepository = {
         `SELECT n.id, n.title, n.status, n.is_optional
          FROM work_nodes n JOIN work_trees t ON t.id = n.tree_id
          WHERE t.project_id = $1 AND t.view_key = 'default'
+           AND n.node_type <> 'container'
          ORDER BY n.created_at ASC`,
         [projectId]
       );

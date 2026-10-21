@@ -1,3 +1,4 @@
+import { useI18n } from "../../shared/i18n";
 import type { Project } from "./domain";
 import { ProjectCard } from "./ProjectCard";
 import { useEffect, useMemo, useState, type PointerEvent } from "react";
@@ -32,6 +33,7 @@ export function ProjectRail({
   onResetProgress,
   onPointerDragStart
 }: ProjectRailProps) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<string>>(() => {
     try {
@@ -76,36 +78,35 @@ export function ProjectRail({
     />
   );
   return (
-    <aside className="project-rail" aria-label="项目区">
+    <aside className="project-rail" aria-label={t("项目区")}>
       <header className="section-heading">
         <div>
-          <span className="eyebrow">项目区</span>
-          <h2>项目</h2>
+          <span className="eyebrow">{t("项目区")}</span>
+          <h2>{t("项目")}</h2>
         </div>
         <button className="button button--primary button--small" onClick={onCreate}>
-          ＋ 新建
-        </button>
+          {t("＋ 新建")}</button>
       </header>
       <label className="field project-rail__search">
-        <span>搜索项目</span>
+        <span>{t("搜索项目")}</span>
         <input
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="输入项目名称"
+          placeholder={t("输入项目名称")}
         />
       </label>
-      <p className="rail-hint">拖动项目卡片到日历日期，文件夹与工作树保持同步。</p>
+      <p className="rail-hint">{t("拖动项目卡片到日历日期，文件夹与工作树保持同步。")}</p>
       <div className="project-rail__list">
-        {loading && <div className="state-card">正在读取项目…</div>}
+        {loading && <div className="state-card">{t("正在读取项目…")}</div>}
         {!loading && projects.length === 0 && (
           <div className="empty-card">
-            <strong>先创建一个长期项目</strong>
-            <span>项目会持续存在，日历里记录的是每天的阶段目标。</span>
+            <strong>{t("先创建一个长期项目")}</strong>
+            <span>{t("项目会持续存在，日历里记录的是每天的阶段目标。")}</span>
           </div>
         )}
         {!loading && projects.length > 0 && visibleProjects.length === 0 && (
-          <div className="empty-card"><strong>没有匹配的项目</strong><span>换个关键词试试。</span></div>
+          <div className="empty-card"><strong>{t("没有匹配的项目")}</strong><span>{t("换个关键词试试。")}</span></div>
         )}
         {folders.folders.map((folder) => {
           const members = (folderGraphs[folder.id]?.orderedProjectIds ?? [])
@@ -126,7 +127,7 @@ export function ProjectRail({
                 })}
               >
                 <span>{collapsed ? "▸" : "▾"} 📁 {folder.name}</span>
-                <small>{folder.memberCount} 项 · {folder.totalProgress}%</small>
+                <small>{folder.memberCount} {t(" 项 · ")}{folder.totalProgress}%</small>
               </button>
               {!collapsed && <div className="schedule-project-folder__projects">{members.map(renderProject)}</div>}
             </section>
@@ -135,7 +136,7 @@ export function ProjectRail({
         {unclassified.length > 0 && (
           <section className="schedule-project-folder schedule-project-folder--unclassified">
             <div className="schedule-project-folder__header schedule-project-folder__header--static">
-              <span>未归类项目</span><small>{unclassified.length} 项</small>
+              <span>{t("未归类项目")}</span><small>{unclassified.length} {t(" 项")}</small>
             </div>
             <div className="schedule-project-folder__projects">{unclassified.map(renderProject)}</div>
           </section>

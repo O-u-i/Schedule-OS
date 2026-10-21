@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useId, useMemo, useState, type CSSProperties } from "react";
+import { useI18n } from "../../../shared/i18n";
 import type { Project } from "../../projects/domain";
 import type { FolderTreeGraph, ProjectFolderCatalog } from "../types";
 import { useFolderProjectPointerDrag } from "../useFolderProjectPointerDrag";
+import { WorkspaceIcon } from "./WorkspaceIcon";
 
 const COLLAPSED_FOLDERS_KEY = "worktree-collapsed-folder-ids";
 
@@ -20,6 +22,7 @@ interface Props {
   onEditFolder: (id: string) => void;
   onDeleteFolder: (id: string) => void;
   onMoveProject: (projectId: string, folderId: string | null) => void;
+  onShowOverview?: () => void;
 }
 
 export function WorkTreeSidebar({
@@ -36,10 +39,12 @@ export function WorkTreeSidebar({
   onCreateFolder,
   onEditFolder,
   onDeleteFolder,
-  onMoveProject
+  onMoveProject,
+  onShowOverview
 }: Props) {
+  const { t } = useI18n();
+  const searchId = useId();
   const [query, setQuery] = useState("");
-  const [showArchivedHint, setShowArchivedHint] = useState(false);
   const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<string>>(
     () => {
       try {
@@ -51,13 +56,24 @@ export function WorkTreeSidebar({
     }
   );
   useEffect(() => {
-    localStorage.setItem(COLLAPSED_FOLDERS_KEY, JSON.stringify([...collapsedFolderIds]));
+    try {
+      localStorage.setItem(COLLAPSED_FOLDERS_KEY, JSON.stringify([...collapsedFolderIds]));
+    } catch {
+      // Folder visibility remains usable when local preference storage is unavailable.
+    }
   }, [collapsedFolderIds]);
   const normalizedQuery = query.trim().toLowerCase();
   const visible = useMemo(
-    () => projects.filter((project) => project.name.toLowerCase().includes(normalizedQuery)),
-    [normalizedQuery, projects]
+    () => projects.filter((project) => {
+      const folderName = folders.folders.find((folder) => folder.id === folders.projectFolderIds[project.id])?.name ?? "";
+      return [project.name, project.description ?? "", folderName].some((value) => value.toLowerCase().includes(normalizedQuery));
+    }),
+    [normalizedQuery, projects, folders]
   );
+  const visibleIds = new Set(visible.map((project) => project.id));
+  const visibleFolders = folders.folders.filter((folder) => !normalizedQuery
+    || folder.name.toLowerCase().includes(normalizedQuery)
+    || visible.some((project) => folders.projectFolderIds[project.id] === folder.id));
   const byId = useMemo(
     () => new Map(projects.map((project) => [project.id, project])),
     [projects]
@@ -74,57 +90,93 @@ export function WorkTreeSidebar({
     consumeSuppressedClick
   } = useFolderProjectPointerDrag(moveProject);
   const projectLink = (project: Project, prefix: string) => (
-    <button
-      key={`${prefix}-${project.id}`}
-      className={`worktree-project-link ${project.id === selectedId ? "is-active" : ""}`}
-      onPointerDown={(event) => startDrag(project, event)}
-      onClick={() => {
-        if (!consumeSuppressedClick()) onSelect(project.id);
-      }}
-    >
-      <span
-        className={`project-dot project-dot--${project.color}`}
-        style={{ "--project-color": project.customColor } as CSSProperties}
-      />
-      <span>{project.name}<em>{project.recurrenceTrackingMode === "checkin" ? "打卡" : project.projectType === "recurring" ? "周期" : "长期"}</em></span>
-      <small>{project.currentProgress}%</small>
-    </button>
+    <div className={`worktree-project-row ${project.id === selectedId ? "is-active" : ""}`} key={`${prefix}-${project.id}`}>
+      <button
+        className={`worktree-project-link ${project.id === selectedId ? "is-active" : ""}`}
+        aria-current={project.id === selectedId ? "page" : undefined}
+        onPointerDown={(event) => startDrag(project, event)}
+        onClick={() => {
+          if (!consumeSuppressedClick()) onSelect(project.id);
+        }}
+      >
+        <span
+          className={`project-dot project-dot--${project.color}`}
+          style={{ "--project-color": project.customColor } as CSSProperties}
+        />
+        <span>{project.name}<em>{t(project.recurrenceTrackingMode === "checkin" ? "打卡" : project.projectType === "recurring" ? "周期" : "长期")}</em></span>
+        <small>{project.currentProgress}%</small>
+      </button>
+      <details className="worktree-project-actions">
+        <summary aria-label={t("{name} 的项目操作", { name: project.name })} title={t("项目操作")}><WorkspaceIcon name="more" /></summary>
+        <label className="worktree-project-actions__field">
+          <span>{t("移动到文件夹")}</span>
+          <select
+            aria-label={t("移动 {name} 到文件夹", { name: project.name })}
+            value={folders.projectFolderIds[project.id] ?? ""}
+            disabled={loading}
+            onChange={(event) => {
+              moveProject(project.id, event.target.value || null);
+              const details = event.currentTarget.closest("details");
+              if (details) {
+                details.open = false;
+                details.querySelector("summary")?.focus();
+              }
+            }}
+          >
+            <option value="">{t("未归类")}</option>
+            {folders.folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+          </select>
+        </label>
+      </details>
+    </div>
   );
 
   return (
-    <aside className="worktree-sidebar" aria-label="工作树项目与文件夹">
+    <aside className="worktree-sidebar" aria-label={t("工作树项目与文件夹")}>
       <div className="worktree-sidebar__sticky-header">
         <div className="worktree-sidebar__title">
           <div>
-            <span className="eyebrow">工作树</span>
-            <h2>项目</h2>
+            <h2>{t("项目库")}</h2>
+            <span className="worktree-sidebar__subtitle">{t("把工作整理成可推进的项目")}</span>
           </div>
           <div className="worktree-sidebar__create">
-            <button className="button button--soft button--small" onClick={onCreateFolder}>＋ 文件夹</button>
-            <button className="button button--primary button--small" onClick={onCreate}>＋ 项目</button>
+            <button className="button button--soft button--small" onClick={onCreateFolder}><WorkspaceIcon name="folder" />{t("文件夹")}</button>
+            <button className="button button--primary button--small" onClick={onCreate}><WorkspaceIcon name="plus" />{t("新建项目")}</button>
           </div>
         </div>
-        <label className="field">
-          <span>搜索项目</span>
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="输入项目名称"
-          />
-        </label>
+        <div className="field worktree-search">
+          <label htmlFor={searchId}>{t("搜索项目")}</label>
+          <div className="worktree-search__control">
+            <WorkspaceIcon name="search" />
+            <input
+              id={searchId}
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t("名称、说明或文件夹")}
+            />
+            {query && <button type="button" aria-label={t("清除搜索")} onClick={() => setQuery("")}><WorkspaceIcon name="close" /></button>}
+          </div>
+        </div>
+        <p className="worktree-search-status" role="status" aria-live="polite">
+          {loading ? t("正在读取项目…") : normalizedQuery ? visible.length ? t("找到 {count} 个项目", { count: visible.length }) : t("没有找到匹配项目") : t("{count} 个项目", { count: projects.length })}
+        </p>
+        {onShowOverview && <button className="worktree-overview-link" onClick={onShowOverview}><WorkspaceIcon name="grid" />{t("项目总览")}</button>}
       </div>
       <section className="worktree-projects">
-        <h3>项目文件夹</h3>
-        {loading && <span>正在读取…</span>}
-        {!loading && folders.folders.length === 0 && <span>还没有文件夹</span>}
-        {folders.folders.map((folder) => {
+        {visibleFolders.length > 0 && <h3>{t("项目文件夹")}</h3>}
+        {!loading && projects.length === 0 && !normalizedQuery && <p className="rail-hint">{t("从一个项目开始，再用文件夹整理不同方向。")}</p>}
+        {normalizedQuery && visible.length === 0 && !loading && <p className="rail-hint">{t("试试其他关键词，或清除搜索查看全部项目。")}</p>}
+        {visibleFolders.map((folder) => {
           const graph = folderGraphs[folder.id];
-          const collapsed = collapsedFolderIds.has(folder.id);
-          const members = (graph?.orderedProjectIds ?? [])
-            .map((id) => byId.get(id))
-            .filter((project): project is Project => Boolean(project))
-            .filter((project) => project.name.toLowerCase().includes(normalizedQuery));
+          const collapsed = !normalizedQuery && collapsedFolderIds.has(folder.id);
+          const orderedIds = new Set(graph?.orderedProjectIds ?? []);
+          const members = [
+            ...(graph?.orderedProjectIds ?? [])
+              .map((id) => byId.get(id))
+              .filter((project): project is Project => Boolean(project)),
+            ...projects.filter((project) => !orderedIds.has(project.id))
+          ].filter((project) => folders.projectFolderIds[project.id] === folder.id && visibleIds.has(project.id));
           return (
             <div
               className={`worktree-folder ${
@@ -136,8 +188,11 @@ export function WorkTreeSidebar({
               <div className={`worktree-folder__row ${folder.id === selectedFolderId ? "is-active" : ""}`}>
                 <button
                   className="worktree-folder__toggle"
-                  aria-label={collapsed ? `展开 ${folder.name}` : `折叠 ${folder.name}`}
+                  aria-label={t(collapsed ? "展开 {name}" : "折叠 {name}", { name: folder.name })}
                   aria-expanded={!collapsed}
+                  aria-controls={`folder-members-${folder.id}`}
+                  disabled={Boolean(normalizedQuery)}
+                  title={normalizedQuery ? t("搜索时自动展开匹配的文件夹") : undefined}
                   onClick={() => setCollapsedFolderIds((current) => {
                     const next = new Set(current);
                     if (next.has(folder.id)) next.delete(folder.id);
@@ -145,42 +200,41 @@ export function WorkTreeSidebar({
                     return next;
                   })}
                 >
-                  {collapsed ? "▸" : "▾"}
+                  <WorkspaceIcon name="chevron" className={collapsed ? "" : "is-expanded"} />
                 </button>
-                <button onClick={() => onSelectFolder(folder.id)}>
-                  <span>📁 {folder.name}</span>
-                  <small>{folder.memberCount} 项 · {folder.totalProgress}%</small>
+                <button className="worktree-folder__open" aria-current={folder.id === selectedFolderId ? "page" : undefined} onClick={() => onSelectFolder(folder.id)}>
+                  <span><WorkspaceIcon name="folder" />{folder.name}</span>
+                  <small>{t("{count} 项 · {progress}%", { count: folder.memberCount, progress: folder.totalProgress })}</small>
                 </button>
-                <button title="重命名文件夹" aria-label={`编辑 ${folder.name}`} onClick={() => onEditFolder(folder.id)}>✎</button>
-                <button title="删除文件夹" aria-label={`删除 ${folder.name}`} onClick={() => onDeleteFolder(folder.id)}>×</button>
+                <button title={t("编辑文件夹")} aria-label={t("编辑 {name}", { name: folder.name })} onClick={() => onEditFolder(folder.id)}><WorkspaceIcon name="edit" /></button>
+                <button title={t("删除文件夹")} aria-label={t("删除 {name}", { name: folder.name })} onClick={() => onDeleteFolder(folder.id)}><WorkspaceIcon name="trash" /></button>
               </div>
-              {!collapsed && members.map((project) => projectLink(project, folder.id))}
+              <div id={`folder-members-${folder.id}`} className="worktree-folder__members" hidden={collapsed}>
+                {!collapsed && members.map((project) => projectLink(project, folder.id))}
+              </div>
             </div>
           );
         })}
-        <div
+        {(!normalizedQuery || unclassified.length > 0) && <div
           className={`worktree-unclassified ${
             dragState.active && dragState.overFolderId === null ? "is-pointer-over" : ""
           }`}
           data-folder-drop-id="__unclassified__"
         >
-          <h3>未归类项目</h3>
-          {!loading && unclassified.length === 0 && <span>拖动项目到这里可移出文件夹</span>}
+          <h3>{t("未归类项目")}</h3>
+          {!loading && unclassified.length === 0 && <span>{t("拖动到这里，或在项目操作中移出文件夹")}</span>}
           {unclassified.map((project) => projectLink(project, "unclassified"))}
-        </div>
+        </div>}
         {favoriteProjectId && byId.has(favoriteProjectId) && (
           <button className="worktree-favorite-shortcut" onClick={() => onSelect(favoriteProjectId)}>
-            ★ 打开收藏项目
+            <WorkspaceIcon name="star" />{t("打开收藏项目")}
           </button>
         )}
       </section>
-      <button
-        className="button button--ghost worktree-archive-link"
-        onClick={() => setShowArchivedHint((value) => !value)}
-      >
-        归档项目
-      </button>
-      {showArchivedHint && <p className="rail-hint">归档项目隐藏后仍保留文件夹归属，恢复后会重新出现并参与进度。</p>}
+      <details className="worktree-archive-note">
+        <summary><WorkspaceIcon name="archive" />{t("归档说明")}</summary>
+        <p className="rail-hint">{t("在“编辑项目”中归档可隐藏项目并保留历史。归档不会删除项目、安排或文件夹归属。")}</p>
+      </details>
       {dragState.active && dragState.project && (
         <div
           className="folder-project-drag-preview"

@@ -1,72 +1,97 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { subscribeDataChanged } from "../../infrastructure/events/dataChangeBus";
-import { monthGrid, shiftMonth, todayKey } from "../../shared/dates";
+import { monthGrid, shiftMonth, todayKey, toLocalDateKey } from "../../shared/dates";
 import { toErrorMessage } from "../../shared/errors";
+import { useI18n } from "../../shared/i18n";
 import type { ProjectSchedule } from "./domain";
 import { scheduleService } from "./scheduleService";
 
+// Existing storage uses four-digit civil dates. Reserve the adjacent year for
+// the six-week grid and avoid Date's special handling of years 0–99.
+const MIN_YEAR = 1900;
+const MAX_YEAR = 9998;
+const EMPTY_SCHEDULES: ProjectSchedule[] = [];
+const validMonth = (year: number, month: number) => Number.isInteger(year) && year >= MIN_YEAR && year <= MAX_YEAR && Number.isInteger(month) && month >= 1 && month <= 12;
+function monthDate(year: number, month: number, day = 1) {
+  const date = new Date(0);
+  date.setHours(0, 0, 0, 0);
+  date.setFullYear(year, month - 1, day);
+  return date;
+}
+function selectedInMonth(value: string, year: number, month: number) {
+  const lastDay = monthDate(year, month + 1, 0).getDate();
+  return toLocalDateKey(monthDate(year, month, Math.min(Number(value.slice(-2)) || 1, lastDay)));
+}
+
 export function useScheduleWorkspace() {
-  const [anchor, setAnchor] = useState(() => new Date());
-  const [selectedDate, setSelectedDate] = useState(todayKey());
-  const [schedules, setSchedules] = useState<ProjectSchedule[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const range = useMemo(() => monthGrid(anchor), [anchor]);
+  const { locale } = useI18n();
+  const [navigation, setNavigation] = useState(() => ({ anchor: new Date(), selectedDate: todayKey() }));
+  const { anchor, selectedDate } = navigation;
+  const range = useMemo(() => monthGrid(anchor, locale), [anchor, locale]);
+  const rangeKey = `${range.start}/${range.end}`;
+  const activeRange = useRef(rangeKey);
+  activeRange.current = rangeKey;
+  const requestId = useRef(0);
+  const alive = useRef(true);
+  const [result, setResult] = useState<{ key: string; schedules: ProjectSchedule[]; loading: boolean; error: string }>({ key: "", schedules: [], loading: true, error: "" });
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
   const reload = useCallback(async () => {
-    setLoading(true);
-    setError("");
+    if (!alive.current || activeRange.current !== rangeKey) return;
+    const request = ++requestId.current;
+    const current = () => alive.current && request === requestId.current && activeRange.current === rangeKey;
+    if (activeRange.current === rangeKey) setResult((previous) => ({ ...previous, loading: true, error: "" }));
     try {
-      setSchedules(await scheduleService.listRange(range.start, range.end));
+      const schedules = await scheduleService.listRange(range.start, range.end);
+      if (current()) setResult({ key: rangeKey, schedules, loading: false, error: "" });
     } catch (cause) {
-      setError(toErrorMessage(cause));
-    } finally {
-      setLoading(false);
+      if (current()) setResult({ key: rangeKey, schedules: [], loading: false, error: toErrorMessage(cause) });
     }
-  }, [range.end, range.start]);
+  }, [range.end, range.start, rangeKey]);
 
-  useEffect(() => void reload(), [reload]);
-
+  useEffect(() => { void reload(); }, [reload]);
   useEffect(() => {
     let disposed = false;
     let unlisten: () => void = () => {};
-    void subscribeDataChanged((payload) => {
-      if (!disposed && payload.entity !== "settings") void reload();
-    }).then((cleanup) => {
-      if (disposed) cleanup();
-      else unlisten = cleanup;
+    void subscribeDataChanged((payload) => { if (!disposed && payload.entity !== "settings") void reload(); }).then((cleanup) => {
+      if (disposed) cleanup(); else unlisten = cleanup;
     });
-    return () => {
-      disposed = true;
-      unlisten();
-    };
+    return () => { disposed = true; unlisten(); };
   }, [reload]);
 
+  const schedules = result.key === rangeKey ? result.schedules : EMPTY_SCHEDULES;
   const byDate = useMemo(() => {
-    const result = new Map<string, ProjectSchedule[]>();
+    const dates = new Map<string, ProjectSchedule[]>();
     for (const schedule of schedules) {
-      const items = result.get(schedule.scheduledDate) ?? [];
+      const items = dates.get(schedule.scheduledDate) ?? [];
       items.push(schedule);
-      result.set(schedule.scheduledDate, items);
+      dates.set(schedule.scheduledDate, items);
     }
-    return result;
+    return dates;
   }, [schedules]);
-
+  const selectMonth = useCallback((year: number, month: number) => {
+    if (!validMonth(year, month)) return false;
+    setNavigation((value) => ({ anchor: monthDate(year, month), selectedDate: selectedInMonth(value.selectedDate, year, month) }));
+    return true;
+  }, []);
+  const moveMonth = useCallback((amount: number) => {
+    setNavigation((value) => {
+      const next = shiftMonth(value.anchor, amount);
+      const year = next.getFullYear(); const month = next.getMonth() + 1;
+      return validMonth(year, month) ? { anchor: next, selectedDate: selectedInMonth(value.selectedDate, year, month) } : value;
+    });
+  }, []);
   return {
-    anchor,
-    selectedDate,
-    schedules,
-    byDate,
-    loading,
-    error,
-    range,
-    setSelectedDate,
-    previousMonth: () => setAnchor((value) => shiftMonth(value, -1)),
-    nextMonth: () => setAnchor((value) => shiftMonth(value, 1)),
-    currentMonth: () => {
-      setAnchor(new Date());
-      setSelectedDate(todayKey());
-    },
+    anchor, selectedDate, schedules, byDate, range,
+    loading: result.key !== rangeKey || result.loading,
+    error: result.key === rangeKey ? result.error : "",
+    minYear: MIN_YEAR, maxYear: MAX_YEAR,
+    canPrevious: anchor.getFullYear() > MIN_YEAR || anchor.getMonth() > 0,
+    canNext: anchor.getFullYear() < MAX_YEAR || anchor.getMonth() < 11,
+    selectMonth,
+    setSelectedDate: (date: string) => setNavigation((value) => ({ ...value, selectedDate: date })),
+    previousMonth: () => moveMonth(-1), nextMonth: () => moveMonth(1),
+    currentMonth: () => setNavigation({ anchor: new Date(), selectedDate: todayKey() }),
     reload
   };
 }
