@@ -11,13 +11,18 @@ vi.mock("../scheduleService", () => ({ scheduleService: workspaceMocks }));
 vi.mock("../../../infrastructure/events/dataChangeBus", () => ({ subscribeDataChanged: async () => () => undefined }));
 afterEach(() => localStorage.removeItem("scheduleos.locale"));
 const props = () => ({ anchor: new Date(2026, 9, 1), minYear: 1900, maxYear: 9998, canPrevious: true, canNext: true, onSelectMonth: vi.fn().mockReturnValue(true), onPrevious: vi.fn(), onNext: vi.fn(), onToday: vi.fn() });
+async function chooseMonth(user: ReturnType<typeof userEvent.setup>, value: number) {
+  await user.click(screen.getByRole("combobox", { name: /月份|Month/ }));
+  await user.click(screen.getAllByRole("option")[value - 1]);
+}
+const monthLabel = (month: number, locale = "zh-CN") => new Intl.DateTimeFormat(locale, { month: "long" }).format(new Date(2026, month - 1, 1));
 describe("direct calendar controls", () => {
   it("accepts a keyboard year then a month without repeated navigation", async () => {
     const actions = props(); render(<CalendarToolbar {...actions} />);
     const user = userEvent.setup();
     const year = screen.getByRole("spinbutton", { name: "年份" });
     await user.clear(year); await user.type(year, "2031{Enter}");
-    await user.selectOptions(screen.getByRole("combobox", { name: "月份" }), "2");
+    await chooseMonth(user, 2);
     expect(actions.onSelectMonth).toHaveBeenLastCalledWith(2031, 2);
   });
   it("keeps invalid year text visible rather than navigating to 1999", async () => {
@@ -36,6 +41,7 @@ describe("direct calendar controls", () => {
     await user.clear(year); await user.type(year, "2031");
     await user.click(screen.getByRole("button", { name: "Switch" }));
     expect(screen.getByRole("spinbutton", { name: "Year" })).toHaveValue(2031);
+    await user.click(screen.getByRole("combobox", { name: "Month" }));
     expect(screen.getByRole("option", { name: "February" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Previous month" })).toBeInTheDocument();
     expect(screen.getByRole("heading")).toHaveTextContent("October 2026");
@@ -73,9 +79,9 @@ describe("direct calendar controls", () => {
     const actions = props(); actions.onSelectMonth.mockReturnValue(false);
     render(<CalendarToolbar {...actions} canPrevious={false} canNext={false} />);
     const user = userEvent.setup();
-    await user.selectOptions(screen.getByRole("combobox", { name: "月份" }), "2");
+    await chooseMonth(user, 2);
     expect(screen.getByRole("alert")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "月份" })).toHaveValue("10");
+    expect(screen.getByRole("combobox", { name: "月份" })).toHaveTextContent(monthLabel(10));
     await user.click(screen.getByRole("button", { name: "上个月" }));
     await user.click(screen.getByRole("button", { name: "下个月" }));
     expect(actions.onPrevious).not.toHaveBeenCalled(); expect(actions.onNext).not.toHaveBeenCalled();
@@ -98,7 +104,7 @@ describe("direct calendar controls with the real calendar workspace", () => {
     const user = userEvent.setup();
     const year = screen.getByRole("spinbutton", { name: "年份" });
     await user.clear(year); await user.type(year, "2032");
-    await user.selectOptions(screen.getByRole("combobox", { name: "月份" }), "2");
+    await chooseMonth(user, 2);
     expect(screen.getByRole("heading")).toHaveTextContent("2032年2月");
     await user.click(screen.getByRole("button", { name: "选择 2032年2月29日星期日" }));
     expect(screen.getByRole("button", { pressed: true })).toHaveTextContent("29");
@@ -109,7 +115,8 @@ describe("direct calendar controls with the real calendar workspace", () => {
     expect(screen.getByRole("region")).toHaveAccessibleName("Calendar for February 2031");
     expect(screen.getByRole("button", { pressed: true })).toHaveAccessibleName("Select Friday, February 28, 2031");
     expect(screen.getByRole("spinbutton", { name: "Year" })).toHaveValue(2031);
-    expect(screen.getByRole("option", { name: "February" })).toHaveProperty("selected", true);
+    await user.click(screen.getByRole("combobox", { name: "Month" }));
+    expect(screen.getByRole("option", { name: "February" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: "Previous month" })).toBeInTheDocument();
   });
 
@@ -117,15 +124,15 @@ describe("direct calendar controls with the real calendar workspace", () => {
     render(<I18nProvider><CalendarWorkspace /></I18nProvider>);
     const user = userEvent.setup();
     const year = screen.getByRole("spinbutton", { name: "年份" });
-    const month = screen.getByRole("combobox", { name: "月份" });
-    await user.clear(year); await user.type(year, "1900"); await user.selectOptions(month, "1");
+    await user.clear(year); await user.type(year, "1900"); await chooseMonth(user, 1);
     expect(screen.getByRole("heading")).toHaveTextContent("1900年1月");
     expect(screen.getByRole("button", { name: "上个月" })).toBeDisabled();
-    await user.clear(year); await user.type(year, "2031"); await user.selectOptions(month, "12");
+    await user.clear(year); await user.type(year, "2031"); await chooseMonth(user, 12);
+    const month = screen.getByRole("combobox", { name: "月份" });
     await user.click(screen.getByRole("button", { name: "下个月" }));
-    expect(year).toHaveValue(2032); expect(month).toHaveValue("1");
+    expect(year).toHaveValue(2032); expect(month).toHaveTextContent(monthLabel(1));
     await user.click(screen.getByRole("button", { name: "上个月" }));
-    expect(year).toHaveValue(2031); expect(month).toHaveValue("12");
+    expect(year).toHaveValue(2031); expect(month).toHaveTextContent(monthLabel(12));
     await user.clear(year); await user.type(year, "9998{Enter}");
     expect(screen.getByRole("heading")).toHaveTextContent("9998年12月");
     expect(screen.getByRole("button", { name: "下个月" })).toBeDisabled();

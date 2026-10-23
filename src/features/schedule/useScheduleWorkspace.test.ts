@@ -6,8 +6,15 @@ vi.mock("./scheduleService", () => ({ scheduleService: mocks }));
 vi.mock("../../infrastructure/events/dataChangeBus", () => ({ subscribeDataChanged: async () => () => undefined }));
 import { useScheduleWorkspace } from "./useScheduleWorkspace";
 afterEach(() => vi.useRealTimers());
-beforeEach(() => { vi.clearAllMocks(); mocks.listRange.mockResolvedValue([]); });
+beforeEach(() => { vi.clearAllMocks(); mocks.listRange.mockResolvedValue([]); window.location.hash = ""; });
 describe("calendar month navigation", () => {
+  it("opens the date of a one-time event deep link instead of the current month", async () => {
+    window.location.hash = "#/calendar?date=2031-02-10&event=synthetic-event";
+    const { result } = renderHook(() => useScheduleWorkspace());
+    expect(result.current.range.monthKey).toBe("2031-02");
+    expect(result.current.selectedDate).toBe("2031-02-10");
+    await waitFor(() => expect(result.current.loading).toBe(false));
+  });
   it("jumps directly to February 2031", async () => {
     const { result } = renderHook(() => useScheduleWorkspace());
     act(() => { result.current.selectMonth(2031, 2); });
@@ -49,6 +56,17 @@ describe("calendar month navigation", () => {
     expect(result.current.schedules.map((item) => item.id)).toEqual(["new"]);
     expect(result.current.loading).toBe(false);
     expect(mocks.listRange).toHaveBeenCalledTimes(2);
+  });
+  it("keeps the loaded calendar visible while refreshing the same month", async () => {
+    let finishReload!: (items: ProjectSchedule[]) => void;
+    const { result } = renderHook(() => useScheduleWorkspace());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    mocks.listRange.mockImplementationOnce(() => new Promise(resolve => { finishReload = resolve; }));
+    act(() => { void result.current.reload(); });
+    await waitFor(() => expect(mocks.listRange).toHaveBeenCalledTimes(2));
+    expect(result.current.loading).toBe(false);
+    await act(async () => finishReload([]));
+    expect(result.current.loading).toBe(false);
   });
   it("clamps the selected day for leap and common Februaries", () => {
     const { result } = renderHook(() => useScheduleWorkspace());

@@ -4,6 +4,7 @@ import { I18nProvider } from "../../../shared/i18n";
 import { monthGrid } from "../../../shared/dates";
 import { MonthCalendar } from "./MonthCalendar";
 import type { ProjectSchedule } from "../domain";
+import type { RoutineEvent } from "../../routine/agendaService";
 
 function schedule(index: number): ProjectSchedule {
   return {
@@ -77,6 +78,33 @@ describe("MonthCalendar drag feedback", () => {
     expect(
       container.querySelector('[data-schedule-date="2026-07-27"]')
     ).toHaveClass("is-drop-pulse");
+  });
+
+  it("accepts temporary agenda drops on calendar dates", () => {
+    const range = monthGrid(new Date(2026, 6, 15));
+    const onAgendaDragOver = vi.fn();
+    const onAgendaDrop = vi.fn();
+    const { container } = render(<MonthCalendar range={range} byDate={new Map()} selectedDate="2026-07-27" onSelectDate={vi.fn()} onOpenSchedule={vi.fn()} dragging={false} pointerOverDate="" dropPulseDate="" animated={false} onAgendaDragOver={onAgendaDragOver} onAgendaDrop={onAgendaDrop} />);
+    const target = container.querySelector<HTMLElement>('[data-schedule-date="2026-07-28"]')!;
+    const transfer = { types: ["application/x-scheduleos-agenda"], dropEffect: "", getData: vi.fn() };
+    fireEvent.dragOver(target, { dataTransfer: transfer });
+    expect(onAgendaDragOver).toHaveBeenCalledWith("2026-07-28");
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: transfer });
+    fireEvent(target, drop);
+    expect(onAgendaDrop).toHaveBeenCalledWith(expect.objectContaining({ type: "drop" }), "2026-07-28");
+  });
+
+  it("makes scheduled temporary entries draggable to another calendar date", () => {
+    const routineEvent: RoutineEvent = { id: "meeting", title: "FE meeting", scheduledDate: "2026-07-27", startMinute: 1200, endMinute: null, status: "scheduled", updatedAt: "v1" };
+    const range = monthGrid(new Date(2026, 6, 15));
+    const { container } = render(<MonthCalendar range={range} byDate={new Map()} selectedDate="2026-07-27" onSelectDate={vi.fn()} onOpenSchedule={vi.fn()} dragging={false} pointerOverDate="" dropPulseDate="" animated={false} routineEvents={[routineEvent]} />);
+    const chip = screen.getByRole("button", { name: /FE meeting/ });
+    expect(chip).toHaveAttribute("draggable", "true");
+    const values: Record<string, string> = {};
+    fireEvent.dragStart(chip, { dataTransfer: { setData: (type: string, value: string) => { values[type] = value; }, effectAllowed: "" } });
+    expect(JSON.parse(values["application/x-scheduleos-agenda"])).toMatchObject({ id: "meeting", status: "scheduled" });
+    expect(container.querySelector('[data-schedule-date="2026-07-27"]')).toBeInTheDocument();
   });
 
   it("shows six schedules and summarizes the seventh", () => {

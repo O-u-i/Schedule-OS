@@ -3,6 +3,8 @@ import type { Project } from "./domain";
 import { ProjectCard } from "./ProjectCard";
 import { useEffect, useMemo, useState, type PointerEvent } from "react";
 import type { FolderTreeGraph, ProjectFolderCatalog } from "../worktree/types";
+import { Link } from "react-router-dom";
+import { WorkspaceIcon } from "../worktree/components/WorkspaceIcon";
 
 const COLLAPSED_SCHEDULE_FOLDERS_KEY = "schedule-collapsed-folder-ids";
 
@@ -17,6 +19,7 @@ interface ProjectRailProps {
   onArrange: (project: Project) => void;
   onHistory: (project: Project) => void;
   onResetProgress: (project: Project) => void;
+  onArchive: (project: Project) => void;
   onPointerDragStart: (project: Project, event: PointerEvent<HTMLElement>) => void;
 }
 
@@ -31,6 +34,7 @@ export function ProjectRail({
   onArrange,
   onHistory,
   onResetProgress,
+  onArchive,
   onPointerDragStart
 }: ProjectRailProps) {
   const { t } = useI18n();
@@ -74,6 +78,7 @@ export function ProjectRail({
       onArrange={() => onArrange(project)}
       onHistory={() => onHistory(project)}
       onResetProgress={() => onResetProgress(project)}
+      onArchive={() => onArchive(project)}
       onPointerDragStart={(event) => onPointerDragStart(project, event)}
     />
   );
@@ -84,8 +89,10 @@ export function ProjectRail({
           <span className="eyebrow">{t("项目区")}</span>
           <h2>{t("项目")}</h2>
         </div>
-        <button className="button button--primary button--small" onClick={onCreate}>
-          {t("＋ 新建")}</button>
+        <div className="project-rail__header-actions">
+          <Link className="project-rail__folder-manager" to="/work-trees" aria-label={t("管理项目文件夹")} title={t("管理项目文件夹")}><WorkspaceIcon name="folder" /><span>{t("文件夹")}</span></Link>
+          <button className="button button--primary button--small" onClick={onCreate}>{t("＋ 新建")}</button>
+        </div>
       </header>
       <label className="field project-rail__search">
         <span>{t("搜索项目")}</span>
@@ -136,7 +143,7 @@ export function ProjectRail({
         {unclassified.length > 0 && (
           <section className="schedule-project-folder schedule-project-folder--unclassified">
             <div className="schedule-project-folder__header schedule-project-folder__header--static">
-              <span>{t("未归类项目")}</span><small>{unclassified.length} {t(" 项")}</small>
+              <span>{t("未放入文件夹")}</span><small>{unclassified.length} {t(" 项")}</small>
             </div>
             <div className="schedule-project-folder__projects">{unclassified.map(renderProject)}</div>
           </section>

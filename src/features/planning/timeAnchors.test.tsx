@@ -12,7 +12,7 @@ import type { PlanNode, PlanSnapshot } from "./types";
 vi.mock("./planService", () => ({ planService: { read: vi.fn(), listPackages: vi.fn(), previewManual: vi.fn(), apply: vi.fn(), exportSnapshot: vi.fn() } }));
 vi.mock("../../infrastructure/events/dataChangeBus", () => ({ subscribeDataChanged: vi.fn(async () => vi.fn()) }));
 const makeNode = (id: string, minute: number): PlanNode => ({ id, project_id: "p", tree_id: "t", parent_id: null, title: id, description: "", acceptance_criteria: "", status: "not_started", node_type: "task", planned_start: "2026-10-19", planned_end: null, deadline: null, scheduled_date: null, estimate_minutes: null, include_in_progress: 0, appointment_start_minute: minute });
-const snapshot: PlanSnapshot = { master_id: "synthetic", revision: 1, exported_at: "2026-10-19", exchange_directory: null, snapshot_stale: false, goals: [], projects: [{ id: "p", name: "demo", description: "", goal_id: null, status: "active", archived_at: null, custom_color: "#000", current_progress: 0 }], nodes: [makeNode("late", 840), makeNode("early", 540)], commitments: [], budgets: [{ week_start: "2026-10-19", capacity_minutes: 600, note: "" }], constraints: [], evidence: [] };
+const snapshot: PlanSnapshot = { master_id: "synthetic", revision: 1, exported_at: "2026-10-19", exchange_directory: null, snapshot_stale: false, goals: [{ id: "g", parent_id: null, title: "demo goal", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }], projects: [{ id: "p", name: "demo", description: "", goal_id: "g", status: "active", archived_at: null, custom_color: "#000", current_progress: 0 }], nodes: [makeNode("late", 840), makeNode("early", 540)], commitments: [], budgets: [{ week_start: "2026-10-19", capacity_minutes: 600, note: "" }], constraints: [], evidence: [] };
 beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(2026, 9, 19, 12)); vi.mocked(planService.read).mockResolvedValue(structuredClone(snapshot)); vi.mocked(planService.listPackages).mockResolvedValue({ exchange_directory: null, packages: [], snapshot_stale: false }); });
 afterEach(() => { vi.useRealTimers(); localStorage.clear(); });
 
@@ -38,13 +38,22 @@ describe("start-only appointments", () => {
   });
   it.each(["focus", "outline", "timeline"] as const)("shows ordered exact starts and an unknown end in %s", async view => {
     render(<MemoryRouter><PlanningPage view={view} /></MemoryRouter>);
-    await screen.findByText("early");
-    const labels = Array.from(document.querySelectorAll(view === "timeline" ? ".plan-timeline-item strong" : ".plan-action-title strong"), item => item.textContent);
+    const selector = view === "timeline" ? ".plan-timeline-reference-card strong" : view === "focus" ? ".spring-check__label" : ".plan-action-title strong";
+    await screen.findByText("early", { selector });
+    const labels = Array.from(document.querySelectorAll(selector), item => item.textContent);
     expect(labels.indexOf("early")).toBeLessThan(labels.indexOf("late"));
-    expect(screen.getAllByText(/09:00/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/14:00/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/结束时间待定/).length).toBeGreaterThan(0);
-    expect(screen.getByText("容量未核验")).toBeInTheDocument();
+    if (view === "focus") {
+      expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+      expect(screen.queryByText(/09:00|14:00|结束时间待定/)).not.toBeInTheDocument();
+    } else if (view === "timeline") {
+      const cards = Array.from(document.querySelectorAll(".plan-timeline-reference-card"));
+      expect(cards.map(card => card.textContent)).toEqual(["early", "late"]);
+      expect(cards.some(card => /2026-10-19|09:00|14:00/.test(card.textContent ?? ""))).toBe(false);
+    } else {
+      expect(screen.getAllByText(/09:00/).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/14:00/).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/结束时间待定/).length).toBeGreaterThan(0);
+    }
   });
   it("localizes candidate time labels and flags unknown occupancy without writing", () => {
     localStorage.setItem("scheduleos.locale", "en");

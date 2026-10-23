@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { I18nProvider, useI18n } from "../../shared/i18n";
@@ -15,7 +15,7 @@ vi.mock("./planService", () => ({ planService: { read: vi.fn(), listPackages: vi
 vi.mock("../../infrastructure/events/dataChangeBus", () => ({ subscribeDataChanged: vi.fn(async () => vi.fn()) }));
 
 const makeNode = (patch: Partial<PlanNode> = {}): PlanNode => ({ id: "n", project_id: "p", tree_id: "t", parent_id: null, title: "Synthetic action", description: "", status: "not_started", node_type: "task", planned_start: "2026-10-19", planned_end: null, deadline: null, estimate_minutes: null, acceptance_criteria: "", scheduled_date: null, include_in_progress: 0, ...patch });
-const snapshot = (nodes: PlanNode[] = []): PlanSnapshot => ({ master_id: "synthetic-anchor-validation", revision: 1, exported_at: "2026-10-19", exchange_directory: null, snapshot_stale: false, goals: [], projects: [{ id: "p", name: "Synthetic project", description: "", goal_id: null, status: "active", archived_at: null, custom_color: "#000", current_progress: 0 }], nodes, commitments: [], budgets: [{ week_start: "2026-10-19", capacity_minutes: 600, note: "" }], constraints: [], evidence: [] });
+const snapshot = (nodes: PlanNode[] = []): PlanSnapshot => ({ master_id: "synthetic-anchor-validation", revision: 1, exported_at: "2026-10-19", exchange_directory: null, snapshot_stale: false, goals: [{ id: "g", parent_id: null, title: "Synthetic goal", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }], projects: [{ id: "p", name: "Synthetic project", description: "", goal_id: "g", status: "active", archived_at: null, custom_color: "#000", current_progress: 0 }], nodes, commitments: [], budgets: [{ week_start: "2026-10-19", capacity_minutes: 600, note: "" }], constraints: [], evidence: [] });
 const preview = (candidate: PlanSnapshot, changes: PackagePreview["changes"] = []): PackagePreview => ({ master_id: candidate.master_id, preview_token: "synthetic-token", package_id: "synthetic-package", summary: "Synthetic candidate", base_revision: 1, current_revision: 1, already_applied: false, changes, risks: [], requires_confirmation: true, candidate_snapshot: candidate });
 const week = { start: "2026-10-19", end: "2026-10-25" };
 function Diagnostic({ message }: { message: string }) { const { t } = useI18n(); return <output>{t(message)}</output>; }
@@ -94,14 +94,19 @@ describe("independent start-only appointment boundaries", () => {
     const future = makeNode({ id: "future-anchor", title: "Future appointment", planned_start: "2026-10-21", scheduled_date: "2026-10-19", appointment_start_minute: 840 });
     const legacy = makeNode({ id: "legacy", title: "Legacy scheduled action", planned_start: "2026-10-21", scheduled_date: "2026-10-19" });
     const master = snapshot([today, future, legacy]);
+    master.goals = [{ id: "g", parent_id: null, title: "Current plan", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }];
+    master.projects[0].goal_id = "g";
     vi.mocked(planService.read).mockResolvedValue(master);
     vi.mocked(planService.listPackages).mockResolvedValue({ exchange_directory: null, packages: [], snapshot_stale: false });
     render(<MemoryRouter><PlanningPage /></MemoryRouter>);
     await screen.findByText("Today appointment");
-    const section = screen.getByRole("heading", { name: "今天与进行中的安排" }).closest("section")!;
+    const section = screen.getByRole("heading", { name: "今日完成情况" }).closest("section")!;
     expect(section).toHaveTextContent("Today appointment");
     expect(section).not.toHaveTextContent("Future appointment");
     expect(section).toHaveTextContent("Legacy scheduled action");
+    for (const check of within(section).getAllByRole("checkbox")) expect(check).toBeDisabled();
+    const upcoming = screen.getByRole("heading", { name: "未来 7 天完成情况" }).closest("section")!;
+    expect(upcoming).toHaveTextContent("Future appointment");
     expect(master.nodes.map(node => node.scheduled_date)).toEqual(["2026-10-22", "2026-10-19", "2026-10-19"]);
     expect(planService.apply).not.toHaveBeenCalled();
   });

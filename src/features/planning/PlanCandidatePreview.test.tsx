@@ -12,6 +12,19 @@ const node = (id: string, parent_id: string | null, title: string): PlanNode => 
 const candidate: PlanSnapshot = { ...snapshot, revision: 7, projects: [{ id: "p", name: "合成候选项目", description: "不翻译内容", goal_id: null, status: "active", archived_at: null, custom_color: "#000", current_progress: 89 }], nodes: [node("n", null, "只读候选行动")] };
 const preview = (changes: Record<string, unknown> = {}): PackagePreview => ({ preview_token: "synthetic", package_id: "p", summary: "合成候选", master_id: snapshot.master_id, base_revision: 4, current_revision: 4, already_applied: false, changes: [], risks: [], requires_confirmation: true, candidate_snapshot: candidate, ...changes } as PackagePreview);
 describe("read-only candidate plan", () => {
+  it("keeps full details collapsed and presents basis, next step and dates without execution states", () => {
+    const content = { ...candidate, nodes: [{ ...candidate.nodes[0], description: "AI生成、待本人审核的初次导入候选；不是已采用或已完成。下一步保留。" }] };
+    render(<PlanCandidatePreview preview={preview({ candidate_snapshot: content })} snapshot={snapshot} />);
+    const outline = screen.getByText("完整候选计划").closest("details")!;
+    expect(outline).not.toHaveAttribute("open");
+    expect(screen.getByText("判断依据")).toBeInTheDocument();
+    expect(screen.getByText("下一步")).toBeInTheDocument();
+    expect(screen.getByText("计划区间")).toBeInTheDocument();
+    expect(screen.queryByText("验收条件")).not.toBeInTheDocument();
+    expect(screen.queryByText("未开始")).not.toBeInTheDocument();
+    expect(screen.getByText("下一步保留。")).toBeInTheDocument();
+    expect(screen.queryByText(/AI生成/)).not.toBeInTheDocument();
+  });
   it("shows preserved legacy warnings without declaring candidate capacity verified", () => {
     const content = { ...candidate, nodes: [{ ...node("bad", null, "保留的旧行动"), metadata_warning: "unreadable" }], budgets: [{ week_start: "2026-10-19", capacity_minutes: 600, note: "" }] };
     render(<PlanCandidatePreview preview={preview({ candidate_snapshot: content })} snapshot={snapshot} />);
@@ -25,7 +38,7 @@ describe("read-only candidate plan", () => {
     expect(screen.getByText("只读候选行动")).toBeInTheDocument();
     expect(screen.getByText("保留原文下一步")).toBeInTheDocument();
     expect(screen.getByText("保留验收原文")).toBeInTheDocument();
-    expect(screen.getByText(/尚未采用/)).toBeInTheDocument();
+    expect(screen.queryByText(/尚未采用/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /采用|编辑|导出/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
     expect(screen.queryByText(/89%/)).not.toBeInTheDocument();
@@ -93,11 +106,11 @@ describe("read-only candidate plan", () => {
     render(<PlanCandidatePreview preview={preview({candidate_snapshot:content})} snapshot={snapshot}/>);
     expect(screen.getByText("容量未核验")).toBeInTheDocument();
   });
-  it("renders only English fixed labels for all candidate statuses while preserving user text",()=>{
+  it("omits execution statuses and localizes fixed labels while preserving user text",()=>{
     localStorage.setItem("scheduleos.locale","en");
     const content={...candidate,goals:[{id:"g",parent_id:null,title:"中文目标原文",description:"中文方向原文",success_criteria:"中文验收原文",planned_start:null,planned_end:null,hard_deadline:null,priority:"normal" as const,status:"paused" as const}],nodes:[{...node("n",null,"中文行动原文"),status:"blocked" as const},{...node("skip",null,"跳过原文"),status:"skipped" as const}]};
     const {container}=render(<I18nProvider><PlanCandidatePreview preview={preview({candidate_snapshot:content})} snapshot={snapshot}/></I18nProvider>);
-    expect(screen.getByText("Blocked")).toBeInTheDocument(); expect(screen.getByText("Skipped")).toBeInTheDocument();
+    expect(screen.queryByText("Blocked")).not.toBeInTheDocument(); expect(screen.queryByText("Skipped")).not.toBeInTheDocument();
     expect(screen.getByText("Goal")).toBeInTheDocument(); expect(screen.getByText("中文目标原文")).toBeInTheDocument();
     const fixedLabels=Array.from(container.querySelectorAll("dt,.candidate-tabs button,.candidate-preview__header,.candidate-muted,summary > span"),element=>element.textContent).join(" ");
     expect(fixedLabels).not.toMatch(/[\u3400-\u9fff]/);

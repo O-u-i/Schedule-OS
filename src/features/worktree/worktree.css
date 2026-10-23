@@ -20,6 +20,11 @@
 .workspace-icon-button:hover { color:var(--workspace-ink); background:var(--workspace-soft); }
 .workspace-icon,.worktree-page button svg,.worktree-page summary svg { width:18px; height:18px; flex-shrink:0; }
 .worktree-sidebar { background:var(--workspace-panel); border-right:1px solid var(--workspace-line); padding:0 12px 20px; overflow:auto; min-width:0; }
+.worktree-sidebar__toggle { display:flex; align-items:center; justify-content:center; min-height:40px; width:40px; margin:8px 0; border:0; }
+.worktree-sidebar.is-compact { padding:0 4px; overflow:hidden; }
+.worktree-sidebar.is-compact .worktree-sidebar__toggle { width:36px; height:36px; margin:8px auto; }
+.worktree-page:has(> .worktree-sidebar.is-compact) { grid-template-columns:48px minmax(0,1fr); }
+.worktree-page:has(> .worktree-sidebar.is-compact).has-inspector { grid-template-columns:48px minmax(0,1fr) 300px; }
 .worktree-sidebar__sticky-header { position:sticky; z-index:8; top:0; margin:0 -12px 14px; padding:23px 16px 12px; border-bottom:1px solid var(--workspace-line); background:var(--workspace-panel); }
 .worktree-sidebar__title { display:grid; gap:18px; }
 .worktree-sidebar h2 { margin:0; font-size:20px; font-weight:650; letter-spacing:-.03em; }
@@ -162,10 +167,15 @@
  .worktree-header { padding:16px 12px; gap:8px; }
  .worktree-header__progress { width:120px; }
 }
+@media (max-width:1200px) {
+ .worktree-page:has(> .worktree-sidebar.is-compact) { grid-template-columns:48px minmax(0,1fr); }
+ .worktree-page:has(> .worktree-sidebar.is-compact).has-inspector { grid-template-columns:48px minmax(0,1fr); }
+}
 @media (max-width:960px) {
  .worktree-page { grid-template-columns:minmax(0,1fr)!important; }
  .worktree-page > .worktree-sidebar { position:absolute; top:90px; bottom:0; left:0; z-index:22; width:260px; box-shadow:6px 0 30px #10111418; }
  .worktree-page:has(.workspace-overview) > .worktree-sidebar { display:none; }
+ .worktree-page > .worktree-sidebar.is-compact { width:48px; }
  .worktree-header h1 { font-size:18px; }
  .workspace-overview__header { flex-direction:column; gap:18px; }
 }

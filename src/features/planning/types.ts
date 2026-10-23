@@ -32,6 +32,6 @@ export interface PackagePreview {
   changes: { entity: Entity; action: string; id: string; label: string; before?: Record<string, unknown> | null; after?: Record<string, unknown> | null }[];
   risks: string[]; requires_confirmation: boolean;
 }
-export interface IncomingPackage { name: string; valid: boolean; error: string | null; package_id: string | null; summary: string | null; }
+export interface IncomingPackage { name: string; valid: boolean; error: string | null; package_id: string | null; summary: string | null; already_applied: boolean; }
 export interface PackageCatalog { exchange_directory: string | null; packages: IncomingPackage[]; snapshot_stale: boolean; }
 export interface ApplyResult { package_id: string; already_applied: boolean; revision: number; snapshot_stale: boolean; export_error: string | null; }

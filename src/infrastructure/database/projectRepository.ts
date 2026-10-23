@@ -207,6 +207,20 @@ export const projectRepository = {
     }
   },
 
+  async restore(id: string): Promise<void> {
+    try {
+      const db = await getDatabase();
+      const result = await db.execute(
+        `UPDATE projects SET archived_at = NULL, updated_at = $1
+         WHERE id = $2 AND archived_at IS NOT NULL`,
+        [new Date().toISOString(), id]
+      );
+      if (result.rowsAffected !== 1) throw new Error("archived project not found");
+    } catch (error) {
+      throw new AppError("恢复项目失败。", error);
+    }
+  },
+
   async setProgressMode(id: string, mode: Project["progressMode"]): Promise<void> {
     try {
       const db = await getDatabase();

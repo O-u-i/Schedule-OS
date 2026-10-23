@@ -13,11 +13,11 @@ describe("planning views share one master", () => {
   });
   it("separates the seven-day schedule from undated backlog without moving or completing work", () => {
     const task = (id: string, fields: Partial<PlanNode> = {}) => ({ id, node_type: "task", status: "not_started", planned_start: null, planned_end: null, scheduled_date: null, deadline: null, ...fields } as PlanNode);
-    const nodes = [task("old-backlog"), task("ongoing", { planned_start: "2026-10-19", planned_end: "2026-10-28" }), task("appointment", { planned_start: "2026-10-21", appointment_start_minute: 540 }), task("later", { scheduled_date: "2026-10-23" }), task("end-only", { planned_end: "2026-10-25" }), task("future", { planned_start: "2027-01-01" }), task("completed", { status: "completed" })];
+    const nodes = [task("old-backlog"), task("ongoing", { planned_start: "2026-10-19", planned_end: "2026-10-28" }), task("appointment", { planned_start: "2026-10-21", appointment_start_minute: 540 }), task("later", { scheduled_date: "2026-10-23" }), task("end-only", { planned_end: "2026-10-25" }), task("future", { planned_start: "2027-01-01" }), task("completed", { status: "completed" }), task("completed-on-schedule", { status: "completed", scheduled_date: "2026-10-24" })];
     const original = structuredClone(nodes);
     const result = partitionFocusNodes(nodes, "2026-10-21", { start: "2026-10-21", end: "2026-10-27" });
     expect(result.today.map(node => node.id)).toEqual(["ongoing", "appointment"]);
-    expect(result.upcoming.map(node => node.id)).toEqual(["later", "end-only"]);
+    expect(result.upcoming.map(node => node.id)).toEqual(["later", "end-only", "completed-on-schedule"]);
     expect(result.unscheduled.map(node => node.id)).toEqual(["old-backlog"]);
     expect(nodes).toEqual(original);
   });

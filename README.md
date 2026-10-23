@@ -8,7 +8,7 @@
 
 [![GitHub](https://img.shields.io/badge/GitHub-O--u--i%2FSoren--Schedule--OS-181717?logo=github)](https://github.com/O-u-i/Soren-Schedule-OS) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Soren Schedule OS 是开源、单用户、本地优先的 Windows 计划与进度平台。当前源码版本为 2.3.3，提供目标大纲、连续时间轴、独立每周作息参考与本地计划包：把长期方向落实到项目、行动和每周承诺，同时保留日历、工作树、周期打卡与 ZIP 数据迁移。源码提交与 Windows 安装包发行是不同步骤；请勿把源码版本或浏览器截图当作自己设备的安装验收结果。
+Soren Schedule OS 是开源、单用户、本地优先的 Windows 计划与进度平台。当前源码版本为 2.4.0，提供目标大纲、连续时间轴、独立每周作息参考、一次性日程与本地计划包：把长期方向落实到项目、行动和每周承诺，同时保留日历、工作树、周期打卡与 ZIP 数据迁移。源码提交与 Windows 安装包发行是不同步骤；请勿把源码版本或浏览器截图当作自己设备的安装验收结果。
 
 本项目最初通过 Vibe Coding 构建；欢迎提交脱敏复现步骤、提出改进或 Fork。它不包含账户、云同步、团队协作、手机端、内置模型执行器、云端 AI 规划、在线服务或复杂通知系统。
 
@@ -16,12 +16,14 @@ Soren Schedule OS 是开源、单用户、本地优先的 Windows 计划与进�
 
 - 默认“今日 / 本周”，目标大纲和连续时间轴；同一目标按 1 周、1 月、3 月、1 年、3 年查看
 - 已排期行动与无日期待排期分开；目标范围筛选只改变显示，不移动、删除或重新安排原数据
-- 独立“每周作息参考”：七天固定时段和可调整作息示例，不自动生成任务、周期安排或打卡
-- 目标 → 项目 → 行动，日期区间、工时估计、验收条件、周承诺与固定时段
+- 独立“每周作息参考”：按星期调整起床、用餐与运动参考；保护 9 小时睡眠及 30 分钟入睡缓冲
+- 日历与周参考共享一次性临时日程；安排后只在指定日期出现，不加入项目库或周期计划
+- 日历提供仅限当天的手动作息打卡，不推导完成度或健康结果
+- 目标 → 项目 → 行动，日期区间、工时估计、判断依据、周承诺与固定时段
 - 单次行动可记录固定开始时刻，结束未知不造时长；各计划视图按时刻展示，未知占用保持容量未核验
 - 本地计划包发现、差异预览、风险确认、事务采用与只读快照反馈
 - 主本身份、修订校验和同包幂等，拒绝旧建议静默覆盖人工修改
-- 项目库总览、可收起导航、按需详情面板；画布选择/漫游、缩略图和键盘操作
+- 项目库总览、可收窄至图标栏的导航、按需详情面板；画布选择/漫游、缩略图和键盘操作
 - 中文优先，可切换完整英文界面；语言切换不改变业务数据或重挂编辑器，托盘和应用文件对话框标签同步切换
 - 重做月历与日期详情，直接输入年份、选择月份；保留上/下个月和今天，支持键盘选日
 - 原日历、工作树、文件夹、节点和打卡历史继续可访问
@@ -33,9 +35,11 @@ Soren Schedule OS 是开源、单用户、本地优先的 Windows 计划与进�
 - **今日 / 本周**把今天与进行中的安排、未来 7 天的已排期行动、可展开的待排期行动分开；无日期行动不等于本周承诺。
 - **目标大纲 / 时间线**可选目标关联计划、所有项目、未关联目标的旧项目或单个目标及其下级目标。筛选只派生视图，不修改主本。
 - **时间线**沿一根连续轴按日期查看，空间足够时水平排列，空间不足时蛇形折行；节点间距不是时长。未定日期保留在轴外，已知开始不推测结束。
-- **每周作息参考**（`/weekly`）按当前已登记固定时段及有效日期显示七天课表，附可调整的作息示例。上一周、下一周和模板保存均不创建具体任务、周承诺、周期安排或打卡；空白也不表示可用容量。具体打卡任务须在“日历与打卡”中手动添加。
+- **每周作息参考**（`/weekly`）按当前已登记固定时段及有效日期显示七天课表，附可调整的作息示例。至少保留 9 小时睡眠及 30 分钟入睡缓冲；起床、用餐、跑步和健身可按星期调整，球类为可选。模板不会生成项目或循环安排。
+- **一次性临时日程**在“日历与打卡”中记录会议等单次事项；可先放入待排区，再从日历或周参考选日期和时间。排期后从待排区移出，只出现在指定日期，不创建 Project 或 WorkNode；未知结束时间不估算。周参考和日历可互相打开同一事项。
+- **本日作息打卡**需手动点击，只能记录当天；不把计划参考、空白时间或打卡状态解释成健康结果。
 
-作息模板只在点击“保存参考模板”后写入本机 `localStorage`，不是 SQLite 计划主本；当前不包含在 ZIP 数据迁移包、反馈快照或计划包中。换机或清除应用界面存储后，需要重新设置。模板不安排服药时间，服药遵医嘱。
+作息模板只在点击“保存参考模板”后写入本机 `localStorage`，不是 SQLite 计划主本；当前不包含在 ZIP 数据迁移包、反馈快照或计划包中。换机或清除应用界面存储后，需要重新设置。模板不安排服药时间，服药遵医嘱。一次性日程与作息打卡属于 SQLite 数据，会随数据库备份迁移。
 
 
 <a id="screenshots"></a>
@@ -165,7 +169,7 @@ schema v12 以追加迁移修正周期生成的空更新：重复读取已生成
 
 The logo uses the user-supplied original SVG directly. The [master](public/logo.svg), sidebar, README and native SVG source are byte-identical, preserving the original detail and transparent background without retracing, simplification or resampling the SVG. The approximately 1.43 MB original embeds a PNG inside an SVG container; it is not path-only vector artwork. Fidelity comes from keeping the source unchanged, not from a claim of unlimited raster resolution. Windows PNG/ICO sizes are derived only from that same embedded original image.
 
-Soren Schedule OS is an open-source, single-user, local-first **Windows planning and progress workspace**. The current source version is 2.3.3, with goal outlines, a continuous timeline, an independent weekly reference and a local plan-package bridge, while preserving the calendar, project canvases, recurring check-ins and ZIP data migration. A source commit and a Windows installer release are separate steps; neither a source version nor a browser screenshot establishes installation acceptance on your device.
+Soren Schedule OS is an open-source, single-user, local-first **Windows planning and progress workspace**. The current source version is 2.4.0, with goal outlines, a continuous timeline, an independent weekly reference, one-off agenda items and a local plan-package bridge, while preserving the calendar, project canvases, recurring check-ins and ZIP data migration. A source commit and a Windows installer release are separate steps; neither a source version nor a browser screenshot establishes installation acceptance on your device.
 
 The app started as a Vibe Coding project. Sanitized bug reports, improvements and forks are welcome. It has no accounts, cloud sync, collaboration, mobile app, embedded model runner, cloud AI planning, online services or complex notification system.
 
@@ -173,12 +177,14 @@ The app started as a Vibe Coding project. Sanitized bug reports, improvements an
 
 - Today / This week, goal outline and continuous timeline; **one week, one month, three months, one year and three years** are views of the same plan.
 - Scheduled actions and undated backlog remain separate; goal-scope filters affect the view without moving, deleting or rescheduling data.
-- A separate weekly reference shows seven days of fixed periods and adjustable routine examples without generating tasks, recurring schedules or check-ins.
-- Goal → Project → Action, date ranges, effort estimates, acceptance criteria, weekly commitments and fixed constraints.
+- A separate weekly reference shows seven days of fixed periods and adjustable routine examples, with nine hours of sleep plus a thirty-minute sleep-onset buffer protected.
+- Calendar and weekly reference share one-off agenda items. Scheduling removes an item from the pending list and shows it on its selected date, without creating a Project or WorkNode.
+- Calendar offers a manual check-in for today only; it does not infer progress or health outcomes.
+- Goal → Project → Action, date ranges, effort estimates, decision bases, weekly commitments and fixed constraints.
 - One-off actions support fixed starts without invented end times. Planning views show and sort these starts; unknown occupancy keeps capacity unverified.
 - Local package discovery, real before/after previews, risk confirmation, transactional adoption and read-only feedback snapshots.
 - Master identity, revision checks and same-package idempotency prevent stale proposals from silently overwriting human edits.
-- Project library, collapsible navigation, on-demand inspectors, selection/pan controls, minimap and keyboard actions.
+- Project library, navigation collapsible to an icon rail, on-demand inspectors, selection/pan controls, minimap and keyboard actions.
 - Redesigned month calendar with direct year entry (1900–9998), a month selector, Previous/Next/Today controls and keyboard date navigation.
 - **Chinese by default, with English UI switching.** Changing language does not modify business data or remount the editor. User-authored names and descriptions are not translated.
 - Original calendar, folders, nodes, recurring check-ins and history remain accessible.
@@ -190,9 +196,11 @@ A plan is not completion evidence. Confirm capacity, hard deadlines and personal
 - **Today / This week** separates today's and ongoing actions, scheduled actions in the next seven days, and a collapsible undated backlog. Undated work is not a commitment to complete it this week.
 - **Goal outline / Timeline** can show goal-linked plans, all projects, legacy projects without a goal, or one goal with its descendants. Scope selection derives a view only; it does not change the master.
 - **Timeline** follows one continuous date-ordered axis: horizontal when space allows, with serpentine wrapping when it does not. Node spacing is not elapsed time. Undated actions stay outside the axis, and a known start never invents an end.
-- **Weekly reference** (`/weekly`) displays seven days of registered fixed periods within their effective dates, alongside adjustable routine examples. Week navigation and template saving create no tasks, weekly commitments, recurring schedules or check-ins. Blank space does not prove available capacity; add specific check-in tasks manually in **Calendar & check-ins**.
+- **Weekly reference** (`/weekly`) displays registered fixed periods within their effective dates alongside adjustable routines. It protects nine hours of sleep plus thirty minutes for sleep onset; wake, meals, running and fitness are adjustable by weekday, while ball sports are optional. The template does not generate projects or recurring schedules.
+- **One-off agenda items** can be held in a pending list, then scheduled once from Calendar or Weekly reference. Scheduled items leave that list and appear only on their chosen date, without a Project or WorkNode. Unknown end times remain unspecified, and both views can open the same item.
+- **Routine check-ins** are manual and limited to today; no plan, blank time or check-in implies a health outcome.
 
-The routine template is saved to this device's `localStorage` only after **Save reference template**. It is not part of the SQLite plan master, ZIP data migration package, feedback snapshot or plan package. Set it again after changing devices or clearing application UI storage. The template does not schedule medication; follow the prescriber's instructions.
+The routine template is saved to this device's `localStorage` only after **Save reference template**. It is not part of the SQLite plan master, ZIP data migration package, feedback snapshot or plan package. Set it again after changing devices or clearing application UI storage. One-off agenda items and routine check-ins are SQLite data and are included in database backups. The template does not schedule medication; follow the prescriber's instructions.
 
 
 ### Screenshots

@@ -1,0 +1,6 @@
+.peek-rating { display:inline-flex; align-items:center; gap:1px; min-height:36px; }
+.peek-rating__star { width:19px; height:28px; padding:0; border:0; background:transparent; color:var(--plan-line); font-size:17px!important; line-height:1; cursor:pointer; transition:color .16s ease,transform .16s ease; }
+.peek-rating__star.is-lit { color:#c4861e; }
+.peek-rating__star:hover,.peek-rating__star:focus-visible { color:#e0a326; transform:translateY(-2px) scale(1.08); }
+.peek-rating.is-readonly .peek-rating__star { cursor:default; }
+@media (prefers-reduced-motion:reduce) { .peek-rating__star { transition:none; } }

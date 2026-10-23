@@ -1,4 +1,6 @@
 export const worktreeEnglish: Record<string, string> = {
+  "收窄项目库": "Narrow project library",
+  "展开项目库": "Expand project library",
   "此工作树的节点或连线扩展信息无法安全解析。为保留原始数据，已停止整图撤销 / 重做；不涉及扩展信息的节点编辑和画布移动仍可保存。": "Extended information for a canvas node or connection could not be read safely. Whole-graph Undo/Redo was stopped to preserve the original data. Node edits that do not change this information and canvas movement can still be saved.",
   "此工作树已关联计划层级、投入或执行证据。为保护这些记录，旧整图撤销 / 重做暂不可用；请在目标大纲逐项修改，画布移动仍可保存。": "This canvas contains planning hierarchy, effort or evidence. Whole-graph Undo/Redo is disabled to protect these records. Edit them individually in the outline; canvas positions can still be saved.",
   "有未保存的修改，确定放弃并继续吗？": "You have unsaved changes. Discard them and continue?",

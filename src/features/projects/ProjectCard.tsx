@@ -11,6 +11,7 @@ interface ProjectCardProps {
   onArrange: () => void;
   onHistory: () => void;
   onResetProgress: () => void;
+  onArchive: () => void;
   onPointerDragStart: (event: PointerEvent<HTMLElement>) => void;
 }
 
@@ -21,6 +22,7 @@ export function ProjectCard({
   onArrange,
   onHistory,
   onResetProgress,
+  onArchive,
   onPointerDragStart
 }: ProjectCardProps) {
   const { t, locale } = useI18n();
@@ -73,6 +75,7 @@ export function ProjectCard({
             {!isCheckInMode && <button className="button button--danger-ghost" onClick={(event) => { event.stopPropagation(); onResetProgress(); }}>{t("进度清零")}</button>}
             <button className="button button--ghost" onClick={(event) => { event.stopPropagation(); onHistory(); }}>{t("历史")}</button>
             <button className="button button--ghost" onClick={(event) => { event.stopPropagation(); onEdit(); }}>{t("编辑")}</button>
+            <button className="button button--danger-ghost" onClick={(event) => { event.stopPropagation(); onArchive(); }}>{t("归档项目")}</button>
           </div>
         </div>
       </div>

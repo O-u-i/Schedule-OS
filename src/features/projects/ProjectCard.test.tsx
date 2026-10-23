@@ -38,7 +38,7 @@ describe("ProjectCard details", () => {
   it("shows only English fixed copy and dates without translating project data", async () => {
     localStorage.setItem("scheduleos.locale", "en");
     try {
-      const { container } = render(<I18nProvider><ProjectCard project={{ ...project, nextScheduleDate: "2032-02-29" }} animationsEnabled={false} onEdit={vi.fn()} onArrange={vi.fn()} onHistory={vi.fn()} onResetProgress={vi.fn()} onPointerDragStart={vi.fn()} /></I18nProvider>);
+      const { container } = render(<I18nProvider><ProjectCard project={{ ...project, nextScheduleDate: "2032-02-29" }} animationsEnabled={false} onEdit={vi.fn()} onArrange={vi.fn()} onHistory={vi.fn()} onResetProgress={vi.fn()} onArchive={vi.fn()} onPointerDragStart={vi.fn()} /></I18nProvider>);
       await userEvent.click(screen.getByRole("button", { name: project.name }));
       expect(screen.getByRole("button", { name: "Schedule a date" })).toBeInTheDocument();
       expect(screen.getByText(project.description)).toBeInTheDocument();
@@ -55,6 +55,7 @@ describe("ProjectCard details", () => {
         onArrange={vi.fn()}
         onHistory={vi.fn()}
         onResetProgress={vi.fn()}
+        onArchive={vi.fn()}
         onPointerDragStart={vi.fn()}
       />
     );
@@ -72,5 +73,15 @@ describe("ProjectCard details", () => {
     expect(card).toHaveAttribute("aria-expanded", "true");
     await user.keyboard(" ");
     expect(card).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("offers archiving from the expanded project card without deleting the project", async () => {
+    const user = userEvent.setup();
+    const onArchive = vi.fn();
+    render(<ProjectCard project={project} animationsEnabled={false} onEdit={vi.fn()} onArrange={vi.fn()} onHistory={vi.fn()} onResetProgress={vi.fn()} onArchive={onArchive} onPointerDragStart={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: /点击查看详情/ }));
+    await user.click(screen.getByRole("button", { name: "归档项目" }));
+    expect(onArchive).toHaveBeenCalledOnce();
+    expect(screen.getByText(project.name)).toBeInTheDocument();
   });
 });

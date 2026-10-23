@@ -1,32 +1,290 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlanningPage } from "./PlanningPage";
+import { PlanDataSettings } from "./PlanDataSettings";
 import { planService } from "./planService";
 import type { PlanNode, PlanSnapshot } from "./types";
 import { I18nProvider } from "../../shared/i18n";
+import { todayKey } from "../../shared/dates";
 
+const folderCatalogMock = vi.hoisted(() => ({ value: { folders: [] as { id: string; name: string }[], projectFolderIds: {} as Record<string, string> } }));
+const workTreeMock = vi.hoisted(() => ({ load: vi.fn(), updateNode: vi.fn() }));
 vi.mock("./planService", () => ({ planService: { read: vi.fn(), listPackages: vi.fn(), previewFile: vi.fn(), previewManual: vi.fn(), apply: vi.fn(), configureExchange: vi.fn(), exportSnapshot: vi.fn() } }));
 vi.mock("../../infrastructure/events/dataChangeBus", () => ({ subscribeDataChanged: vi.fn(async () => vi.fn()) }));
+vi.mock("../worktree/useProjectFolders", () => ({ useProjectFolders: () => ({ catalog: folderCatalogMock.value, graphs: {}, loading: false, error: "", reload: vi.fn() }) }));
+vi.mock("../worktree/workTreeService", () => ({ workTreeService: workTreeMock }));
 const initial: PlanSnapshot = { master_id: "synthetic-master", revision: 4, exported_at: "2026-10-19", exchange_directory: "C:/synthetic-exchange", snapshot_stale: false, goals: [], projects: [], nodes: [], commitments: [], budgets: [], constraints: [], evidence: [] };
 const preview = { preview_token: "bound-token", package_id: "package", summary: "合成验收目标", base_revision: 4, current_revision: 4, already_applied: false, changes: [{ entity: "goal" as const, action: "upsert", id: "g", label: "合成验收目标" }], risks: ["改变目标需要确认"], requires_confirmation: true };
 const setup = (view?: "focus" | "outline" | "timeline" | "weekly") => render(<MemoryRouter><PlanningPage view={view} /></MemoryRouter>);
+const setupDataSettings = () => render(<PlanDataSettings />);
+
+afterEach(() => { delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
 
 describe("planning workbench user paths", () => {
+  it("shows the weekly reference title only once at page level", async () => {
+    vi.mocked(planService.read).mockResolvedValue(structuredClone(initial));
+    setup("weekly");
+    expect(await screen.findByRole("heading", { level: 1, name: "每周作息参考" })).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { name: "每周作息参考" })).toHaveLength(1);
+    expect(screen.getByRole("region", { name: "每周作息参考" })).toBeInTheDocument();
+  });
+  it("uses the full content width for the check-only focus view", async () => {
+    vi.mocked(planService.read).mockResolvedValue(structuredClone(initial));
+    setup("focus");
+    await screen.findByRole("heading", { level: 1, name: "今日 / 本周" });
+    expect(document.querySelector(".plan-content-grid")).toHaveClass("plan-content-grid--wide");
+    expect(screen.getByRole("heading", { name: "今日完成情况" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "未来 7 天完成情况" })).toBeInTheDocument();
+  });
+  it("keeps Spring Check read-only in a browser without calling desktop write services", async () => {
+    const user = userEvent.setup();
+    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial),
+      goals: [{ id: "g", parent_id: null, title: "Current plan", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }],
+      projects: [{ id: "p", name: "Daily routine", goal_id: "g", archived_at: null } as PlanSnapshot["projects"][number]],
+      nodes: [{ id: "n", project_id: "p", tree_id: "t", parent_id: null, title: "Morning run", node_type: "task", planned_start: todayKey(), planned_end: todayKey(), description: "", status: "not_started" } as PlanNode]
+    });
+    setup("focus");
+    const check = await screen.findByRole("checkbox", { name: "Morning run" });
+    expect(check).toBeDisabled();
+    await user.click(check);
+    expect(workTreeMock.load).not.toHaveBeenCalled();
+    expect(workTreeMock.updateNode).not.toHaveBeenCalled();
+  });
+  it("keeps unlinked legacy projects out of Today / This week", async () => {
+    const snapshot = structuredClone(initial);
+    snapshot.goals = [{ id: "current-goal", parent_id: null, title: "Current plan", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }];
+    snapshot.projects = [
+      { id: "current-project", name: "Current project", goal_id: "current-goal", description: "", status: "active", archived_at: null, custom_color: "#34583f", current_progress: 0 },
+      { id: "legacy-project", name: "Legacy project", goal_id: null, description: "", status: "active", archived_at: null, custom_color: "#34583f", current_progress: 0 }
+    ];
+    snapshot.nodes = [
+      { id: "current-node", project_id: "current-project", tree_id: "current-tree", parent_id: null, title: "Current action", description: "", acceptance_criteria: "", node_type: "task", status: "not_started", planned_start: todayKey(), planned_end: todayKey(), deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 },
+      { id: "legacy-node", project_id: "legacy-project", tree_id: "legacy-tree", parent_id: null, title: "Old action", description: "", acceptance_criteria: "", node_type: "task", status: "not_started", planned_start: todayKey(), planned_end: todayKey(), deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 }
+    ];
+    vi.mocked(planService.read).mockResolvedValue(snapshot);
+    setup("focus");
+    expect(await screen.findByRole("checkbox", { name: "Current action" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Old action" })).not.toBeInTheDocument();
+  });
+  it("starts each outline goal collapsed while leaving its own reference status available", async () => {
+    localStorage.clear();
+    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial), goals: [{ id: "g-compact", parent_id: null, title: "Compact goal", description: "Next step", success_criteria: "Basis", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "draft" }] });
+    setup("outline");
+    const status = await screen.findByRole("combobox", { name: "Compact goal审查状态" });
+    expect(status).toHaveTextContent("未审查");
+    expect(document.querySelector(".plan-goal")).not.toHaveAttribute("open");
+  });
+  it("gives every outline item exactly three independent GlideSelect review states", async () => {
+    const user = userEvent.setup();
+    localStorage.clear();
+    const snapshot = structuredClone(initial);
+    snapshot.goals = [{ id: "g-ref", parent_id: null, title: "Reference goal", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "draft" }];
+    snapshot.projects = [{ id: "p-ref", name: "Reference project", goal_id: "g-ref", description: "", status: "active", archived_at: null, custom_color: "#34583f", current_progress: 0 }];
+    snapshot.nodes = [
+      { id: "group-ref", project_id: "p-ref", tree_id: "t-ref", parent_id: null, title: "Reference group", description: "", acceptance_criteria: "", node_type: "container", status: "not_started", planned_start: null, planned_end: null, deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 },
+      { id: "n-ref", project_id: "p-ref", tree_id: "t-ref", parent_id: "group-ref", title: "Reference action", description: "", acceptance_criteria: "", node_type: "task", status: "not_started", planned_start: todayKey(), planned_end: todayKey(), deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 }
+    ];
+    vi.mocked(planService.read).mockResolvedValue(snapshot);
+    setup("outline");
+    await screen.findByRole("combobox", { name: "Reference goal审查状态" });
+    await within(document.querySelector(".plan-outline") as HTMLElement).findByText("Reference action");
+    expect(screen.queryByText("未开始")).not.toBeInTheDocument();
+    const states = ["未审查", "已审查", "未通过"];
+    const labels = ["Reference goal", "Reference project", "Reference group", "Reference action"];
+    for (const label of labels) {
+      const select = screen.getByRole("combobox", { name: `${label}审查状态` });
+      expect(select).toHaveTextContent("未审查");
+      await user.click(select);
+      const listbox = screen.getByRole("listbox", { name: `${label}审查状态` });
+      expect(within(listbox).getAllByRole("option").map(option => option.querySelector(".glide-select__name")?.textContent)).toEqual(states);
+      expect(select).toHaveAttribute("aria-expanded", "true");
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("listbox", { name: `${label}审查状态` })).not.toBeInTheDocument();
+    }
+    const projectStatus = screen.getByRole("combobox", { name: "Reference project审查状态" });
+    const groupStatus = screen.getByRole("combobox", { name: "Reference group审查状态" });
+    const groupDetails = document.querySelector(".plan-node-group");
+    expect(groupDetails).toHaveAttribute("open");
+    await user.click(groupStatus);
+    await user.click(screen.getByRole("option", { name: "已审查" }));
+    expect(groupStatus).toHaveTextContent("已审查");
+    expect(screen.getByRole("combobox", { name: "Reference action审查状态" })).toHaveTextContent("未审查");
+    expect(groupDetails).toHaveAttribute("open");
+    const projectDetails = document.querySelector(".plan-reference-item--project > .plan-outline-project");
+    expect(projectDetails).not.toHaveAttribute("open");
+    await user.click(projectStatus);
+    await user.click(screen.getByRole("option", { name: "已审查" }));
+    expect(projectStatus).toHaveTextContent("已审查");
+    expect(projectDetails).not.toHaveAttribute("open");
+    fireEvent.click(projectDetails?.querySelector("summary") as HTMLElement);
+    expect(projectDetails).toHaveAttribute("open");
+    const actionStatus = screen.getByRole("combobox", { name: "Reference action审查状态" });
+    const actionDetails = document.querySelector(".plan-reference-item--action > details.plan-action");
+    expect(actionDetails).not.toHaveAttribute("open");
+    await user.click(actionStatus);
+    await user.click(screen.getByRole("option", { name: "未通过" }));
+    expect(actionStatus).toHaveTextContent("未通过");
+    expect(actionDetails).not.toHaveAttribute("open");
+    expect(JSON.parse(localStorage.getItem("scheduleos.plan-reference-status.v1") ?? "{}")).toMatchObject({ "node:group-ref": "referenced", "project:p-ref": "referenced", "node:n-ref": "not_referenced" });
+  });
+  it("keeps the timeline to action titles while preserving outline review status", async () => {
+    localStorage.clear();
+    localStorage.setItem("scheduleos.reference-status.v1", JSON.stringify({ "/": "referenced" }));
+    const snapshot = structuredClone(initial);
+    snapshot.goals = [{ id: "g-ref", parent_id: null, title: "Reference goal", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }];
+    snapshot.projects = [{ id: "p-ref", name: "Reference project", goal_id: "g-ref", description: "", status: "active", archived_at: null, custom_color: "#34583f", current_progress: 0 }];
+    snapshot.nodes = [{ id: "n-ref", project_id: "p-ref", tree_id: "t-ref", parent_id: null, title: "Shared reference action", description: "", acceptance_criteria: "", node_type: "task", status: "not_started", planned_start: todayKey(), planned_end: todayKey(), deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 }];
+    vi.mocked(planService.read).mockResolvedValue(snapshot);
+    const outline = setup("outline");
+    const nodeStatus = await screen.findByRole("combobox", { name: "Shared reference action审查状态" });
+    const user = userEvent.setup();
+    await user.click(nodeStatus);
+    await user.click(screen.getByRole("option", { name: "已审查" }));
+    expect(JSON.parse(localStorage.getItem("scheduleos.plan-reference-status.v1") ?? "{}")["node:n-ref"]).toBe("referenced");
+    expect(JSON.parse(localStorage.getItem("scheduleos.reference-status.v1") ?? "{}")["/"]).toBe("referenced");
+    outline.unmount();
+
+    const timeline = setup("timeline");
+    expect(await screen.findByText("Shared reference action")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Shared reference action审查状态" })).not.toBeInTheDocument();
+    timeline.unmount();
+
+    setup("outline");
+    expect(await screen.findByRole("combobox", { name: "Shared reference action审查状态" })).toHaveTextContent("已审查");
+  });
   it("shows a selected nested goal and all its descendants without sibling projects", async () => {
+    const user = userEvent.setup();
     const goal = (id: string, parent_id: string | null) => ({ id, parent_id, title: id, status: "draft" });
     vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial),
       goals: [goal("root", null), goal("child", "root"), goal("grandchild", "child"), goal("sibling", "root")] as PlanSnapshot["goals"],
       projects: ["root", "child", "grandchild", "sibling"].map(id => ({ id: `p-${id}`, goal_id: id, name: `project-${id}`, status: "active", archived_at: null })) as PlanSnapshot["projects"] });
     setup("outline");
-    await screen.findByText("project-grandchild");
-    fireEvent.change(screen.getByLabelText("计划范围"), { target: { value: "child" } });
-    expect(screen.getByText("project-child")).toBeInTheDocument();
-    expect(screen.getByText("project-grandchild")).toBeInTheDocument();
-    expect(screen.queryByText("project-sibling")).not.toBeInTheDocument();
-    expect(screen.queryByText("project-root")).not.toBeInTheDocument();
+    await screen.findByRole("combobox", { name: "root审查状态" });
+    await within(document.querySelector(".plan-outline") as HTMLElement).findByText("project-grandchild");
+    await user.click(screen.getByRole("combobox", { name: "计划范围" }));
+    await user.click(screen.getByRole("option", { name: "child" }));
+    const outline = within(document.querySelector(".plan-outline") as HTMLElement);
+    expect(outline.getByText("project-child")).toBeInTheDocument();
+    expect(outline.getByText("project-grandchild")).toBeInTheDocument();
+    expect(outline.queryByText("project-sibling")).not.toBeInTheDocument();
+    expect(outline.queryByText("project-root")).not.toBeInTheDocument();
     expect(planService.apply).not.toHaveBeenCalled();
+  });
+  it("shows goals separately and assigns each project to one folder", async () => {
+    folderCatalogMock.value = { folders: [{ id: "study", name: "学习" }, { id: "life", name: "生活" }], projectFolderIds: { "p-ielts": "study", "p-car": "life" } };
+    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial),
+      goals: [{ id: "g", parent_id: null, title: "Main direction", description: "Next step", success_criteria: "Basis", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "draft" }],
+      projects: [
+        { id: "p-ielts", name: "IELTS", goal_id: "g", description: "", status: "active", archived_at: null },
+        { id: "p-car", name: "Vehicle", goal_id: "g", description: "", status: "active", archived_at: null }
+      ] as PlanSnapshot["projects"]
+    });
+    setup("outline");
+    expect(await screen.findByRole("combobox", { name: "Main direction审查状态" })).toHaveTextContent("未审查");
+    const folders = Array.from(document.querySelectorAll(".plan-folder-group"));
+    expect(folders).toHaveLength(2);
+    expect(folders.map(folder => folder.textContent).join(" ")).toContain("IELTS");
+    expect(folders.map(folder => folder.textContent).join(" ")).toContain("Vehicle");
+    expect(document.querySelectorAll(".plan-reference-item--project")).toHaveLength(2);
+    expect(within(document.querySelector(".plan-outline") as HTMLElement).getByText("IELTS")).toBeInTheDocument();
+    expect(within(document.querySelector(".plan-outline") as HTMLElement).getByText("Vehicle")).toBeInTheDocument();
+  });
+  it("does not infer file folders from project names", async () => {
+    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial),
+      goals: [{ id: "g", parent_id: null, title: "Current plan", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }],
+      projects: [
+        { id: "study", name: "学业与考试｜五课要求、作业及PM/FE/RM/IB考试", goal_id: "g", status: "active", archived_at: null },
+        { id: "career", name: "实习与升学｜材料、资格及条件分支", goal_id: "g", status: "active", archived_at: null },
+        { id: "life", name: "生活底线｜就诊、作息与合法安全交通", goal_id: "g", status: "active", archived_at: null },
+        { id: "skills", name: "能力证据｜FRAG / Finance Core低配维护", goal_id: "g", status: "active", archived_at: null },
+        { id: "review", name: "同一目标的五跨度复盘", goal_id: "g", status: "active", archived_at: null },
+        { id: "old", name: "Unlinked legacy project", goal_id: null, status: "active", archived_at: null }
+      ] as PlanSnapshot["projects"]
+    });
+    setup("outline");
+    expect(await screen.findByRole("heading", { name: "未放入文件夹" })).toBeInTheDocument();
+    expect(document.querySelectorAll(".plan-folder-group")).toHaveLength(1);
+    const unfiled = document.querySelector(".plan-folder-group")!;
+    for (const title of ["学业与考试｜五课要求、作业及PM/FE/RM/IB考试", "实习与升学｜材料、资格及条件分支", "生活底线｜就诊、作息与合法安全交通", "能力证据｜FRAG / Finance Core低配维护", "同一目标的五跨度复盘"]) {
+      expect(unfiled.textContent).toContain(title);
+    }
+    expect(screen.queryByText("Unlinked legacy project")).not.toBeInTheDocument();
+  });
+  it("does not offer a scope that can reintroduce unlinked legacy projects", async () => {
+    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial),
+      goals: [{ id: "g", parent_id: null, title: "Current plan", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }],
+      projects: [
+        { id: "current", name: "Current project", goal_id: "g", status: "active", archived_at: null },
+        { id: "old", name: "Legacy project", goal_id: null, status: "active", archived_at: null }
+      ] as PlanSnapshot["projects"]
+    });
+    setup("outline");
+    await screen.findByRole("combobox", { name: "Current plan审查状态" });
+    const outline = within(document.querySelector(".plan-outline") as HTMLElement);
+    expect(await outline.findByText("Current project")).toBeInTheDocument();
+    expect(outline.queryByText("Legacy project")).not.toBeInTheDocument();
+    const scope = screen.getByRole("combobox", { name: "计划范围" });
+    expect(scope.querySelector('option[value="all"]')).not.toBeInTheDocument();
+    expect(scope.querySelector('option[value="unlinked"]')).not.toBeInTheDocument();
+  });
+  it("offers a working plan folder tree with bulk controls and new folder/note actions", async () => {
+    const user = userEvent.setup();
+    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial),
+      goals: [{ id: "g", parent_id: null, title: "Current plan", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }],
+      projects: [
+        { id: "life", name: "生活底线｜就诊、作息与合法安全交通", goal_id: "g", status: "active", archived_at: null },
+        { id: "career", name: "实习与升学｜材料、资格及条件分支", goal_id: "g", status: "active", archived_at: null }
+      ] as PlanSnapshot["projects"],
+      nodes: [
+        { id: "ielts", project_id: "career", tree_id: "tree-career", parent_id: null, title: "IELTS", description: "", acceptance_criteria: "", node_type: "container", status: "not_started", planned_start: null, planned_end: null, deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 },
+        { id: "ielts-note", project_id: "career", tree_id: "tree-career", parent_id: "ielts", title: "IELTS sample test", description: "", acceptance_criteria: "", node_type: "task", status: "not_started", planned_start: null, planned_end: null, deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 },
+        { id: "vehicle", project_id: "life", tree_id: "tree-life", parent_id: null, title: "车辆与交通", description: "", acceptance_criteria: "", node_type: "container", status: "not_started", planned_start: null, planned_end: null, deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 },
+        { id: "vehicle-note", project_id: "life", tree_id: "tree-life", parent_id: "vehicle", title: "练车安排", description: "", acceptance_criteria: "", node_type: "task", status: "not_started", planned_start: null, planned_end: null, deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 }
+      ]
+    });
+    setup("outline");
+    const explorer = await screen.findByRole("complementary", { name: "计划文件夹" });
+    expect(within(explorer).getByText("IELTS")).toBeInTheDocument();
+    expect(within(explorer).getByText("IELTS sample test")).toBeInTheDocument();
+    expect(within(explorer).getByText("车辆与交通")).toBeInTheDocument();
+    expect(within(explorer).getByText("练车安排")).toBeInTheDocument();
+    const roots = [...explorer.querySelectorAll<HTMLDetailsElement>("details.plan-file-project")];
+    expect(roots.map(item => item.querySelector("summary")?.textContent)).toEqual(expect.arrayContaining([
+      "实习与升学｜材料、资格及条件分支", "生活底线｜就诊、作息与合法安全交通"
+    ]));
+    await user.click(within(explorer).getByRole("button", { name: "折叠所有文件夹" }));
+    expect(roots.every(item => !item.open)).toBe(true);
+    await user.click(within(explorer).getByRole("button", { name: "展开所有文件夹" }));
+    expect(roots.every(item => item.open)).toBe(true);
+    await user.click(within(explorer).getByRole("button", { name: "按名称降序" }));
+    expect([...explorer.querySelectorAll("details.plan-file-project")].map(item => item.querySelector("summary")?.textContent)).toEqual([...roots].reverse().map(item => item.querySelector("summary")?.textContent));
+    await user.click(within(explorer).getByRole("button", { name: "新建文件夹" }));
+    expect(await screen.findByRole("heading", { name: "新增文件夹" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    await user.click(within(explorer).getByRole("button", { name: "新建笔记" }));
+    expect(await screen.findByRole("heading", { name: "新增笔记" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("预计投入（小时）")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("执行状态")).not.toBeInTheDocument();
+  });
+  it("persists project ratings from zero to five and orders the rating view from high to low", async () => {
+    const user = userEvent.setup();
+    folderCatalogMock.value = { folders: [{ id: "folder-a", name: "Folder A" }, { id: "folder-b", name: "Folder B" }], projectFolderIds: { "p-high": "folder-b", "p-middle": "folder-a", "p-zero": "folder-a" } };
+    localStorage.setItem("scheduleos.plan-project-rating.v1", JSON.stringify({ "p-high": 5, "p-middle": 3 }));
+    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial), goals: [{ id: "rating-goal", parent_id: null, title: "Rating goal", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }], projects: [
+      { id: "p-zero", name: "Zero", goal_id: "rating-goal", description: "", status: "active", archived_at: null },
+      { id: "p-middle", name: "Middle", goal_id: "rating-goal", description: "", status: "active", archived_at: null },
+      { id: "p-high", name: "High", goal_id: "rating-goal", description: "", status: "active", archived_at: null }
+    ] as PlanSnapshot["projects"] });
+    setup("outline");
+    await screen.findByRole("radiogroup", { name: "Zero个人评分" });
+    expect(screen.getByRole("radiogroup", { name: "Zero个人评分" }).querySelectorAll('[aria-checked="true"]')).toHaveLength(0);
+    await user.click(within(screen.getByRole("radiogroup", { name: "Zero个人评分" })).getByRole("radio", { name: "2/5" }));
+    expect(JSON.parse(localStorage.getItem("scheduleos.plan-project-rating.v1") ?? "{}")["p-zero"]).toBe(2);
+    await user.click(screen.getByRole("button", { name: "按星级查看" }));
+    expect(screen.getByRole("button", { name: "按文件夹查看" })).toHaveAttribute("aria-pressed", "true");
+    expect(Array.from(document.querySelectorAll(".plan-reference-item--project > details > summary strong"), node => node.textContent)).toEqual(["High", "Middle", "Zero"]);
   });
   it("keeps the weekly reference separate from action, goal and exchange controls", async () => {
     setup("weekly");
@@ -34,39 +292,57 @@ describe("planning workbench user paths", () => {
     expect(screen.queryByRole("button", { name: "新增目标" })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "计划范围" })).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText("搜索行动与说明")).not.toBeInTheDocument();
-    expect(screen.queryByRole("complementary", { name: "本周容量与计划交换" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "固定时段与计划交换" })).not.toBeInTheDocument();
     expect(planService.apply).not.toHaveBeenCalled();
     expect(planService.previewManual).not.toHaveBeenCalled();
   });
-  it("defaults to goal-linked plans and keeps undated legacy backlog out of the dated list", async () => {
+  it("shows concise planning fields instead of acceptance checklists and import boilerplate", async () => {
+    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial),
+      goals: [{ id: "g", parent_id: null, title: "长期方向", description: "AI生成、待本人审核的初次导入候选；不是已采用或已完成。来源：plan-outline.md。采用前先核最新快照。2028偏好仍待核intake。", success_criteria: "过时字段", planned_start: "2026-10-19", planned_end: "2026-12-01", hard_deadline: null, priority: "high", status: "draft" }],
+      projects: [{ id: "p", goal_id: "g", name: "课程项目", description: "待采用草案；项目active为数据库容器默认值，不代表本人已承诺。学校规则与真实资格决定后续分支。来源：plan-outline.md。", status: "active", archived_at: null, custom_color: "#34583f", current_progress: 40 }],
+      nodes: [{ id: "n", project_id: "p", parent_id: null, tree_id: "t", title: "下一个片段", description: "完成 brief 表格", acceptance_criteria: "过时内容", node_type: "task", status: "not_started", planned_start: "2026-10-21", planned_end: "2026-10-23", deadline: null, estimate_minutes: 60, scheduled_date: null, include_in_progress: 0 }]
+    });
+    setup("outline");
+    await waitFor(() => expect(document.querySelector(".plan-goal > summary strong")).toHaveTextContent("长期方向"));
+    expect(within(document.querySelector(".plan-outline") as HTMLElement).getByText("下一个片段")).toBeInTheDocument();
+    expect(screen.queryByText(/AI生成|待本人审核|待采用草案/)).not.toBeInTheDocument();
+    expect(screen.getByText(/2028偏好仍待核intake/)).toBeInTheDocument();
+    expect(screen.getByText(/学校规则与真实资格/)).toBeInTheDocument();
+    expect(screen.getByText(/当前进度 40%/)).toBeInTheDocument();
+    expect(screen.getAllByText("计划区间")).not.toHaveLength(0);
+    expect(screen.queryByText("成果如何验收")).not.toBeInTheDocument();
+    expect(screen.queryByText("验收条件")).not.toBeInTheDocument();
+  });
+  it("keeps unlinked legacy actions out of the outline", async () => {
     const project = (id: string, goal_id: string | null) => ({ id, name: id, goal_id, archived_at: null, status: "active" } as PlanSnapshot["projects"][number]);
     const node = (id: string, project_id: string) => ({ id, project_id, parent_id: null, title: id, description: "", node_type: "task", status: "not_started", planned_start: null, planned_end: null, scheduled_date: null, deadline: null } as PlanNode);
     vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial), goals: [{ id: "g", title: "我的方向", status: "draft" } as PlanSnapshot["goals"][number]], projects: [project("current-project", "g"), project("legacy-project", null)], nodes: [node("current-backlog", "current-project"), node("legacy-backlog", "legacy-project")] });
-    setup();
-    expect(await screen.findByText("current-backlog")).toBeInTheDocument();
+    setup("outline");
+    const projectTitles = () => Array.from(document.querySelectorAll(".plan-reference-item--project > details > summary strong"), title => title.textContent);
+    await waitFor(() => expect(projectTitles()).toContain("current-project"));
+    expect(projectTitles()).not.toContain("legacy-project");
+    expect(projectTitles()).toEqual(["current-project"]);
     expect(screen.queryByText("legacy-backlog")).not.toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "待排期行动" })).getByText("current-backlog")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("计划范围"), { target: { value: "all" } });
-    expect(screen.getByText("legacy-backlog")).toBeInTheDocument();
     expect(planService.apply).not.toHaveBeenCalled();
   });
   it("shows a fully localized post-read failure without concealing the loaded master", async () => {
     localStorage.setItem("scheduleos.locale", "en");
-    vi.mocked(planService.listPackages).mockRejectedValue(new Error("交换目录不存在。"));
     try {
-      render(<I18nProvider><MemoryRouter><PlanningPage /></MemoryRouter></I18nProvider>);
-      expect(await screen.findByRole("alert")).toHaveTextContent("The plan master was read, but the exchange directory is unavailable: The exchange directory does not exist.");
-      expect(screen.getByText("Capacity not verified")).toBeInTheDocument();
+      render(<I18nProvider><MemoryRouter><PlanningPage view="outline" /></MemoryRouter></I18nProvider>);
+      expect(await screen.findByRole("heading", { name: "Goal outline" })).toBeInTheDocument();
+      expect(screen.queryByRole("complementary", { name: "Fixed times & plan exchange" })).not.toBeInTheDocument();
+      expect(planService.listPackages).not.toHaveBeenCalled();
+      expect(planService.exportSnapshot).not.toHaveBeenCalled();
     } finally { localStorage.clear(); }
   });
   it.each(["focus", "outline", "timeline"] as const)("keeps the %s English interface pure while preserving authored Chinese", async (view) => {
     localStorage.setItem("scheduleos.locale", "en");
-    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial), projects: [{ id: "p", name: "我的项目", description: "", status: "active", archived_at: null } as PlanSnapshot["projects"][number]], nodes: [{ id: "n", project_id: "p", parent_id: null, title: "我的行动", node_type: "task", planned_start: null, planned_end: null, description: "", status: "not_started", estimate_minutes: null } as PlanNode] });
+    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial), goals: [{ id: "g", parent_id: null, title: "我的方向", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }], projects: [{ id: "p", name: "我的项目", goal_id: "g", description: "", status: "active", archived_at: null } as PlanSnapshot["projects"][number]], nodes: [{ id: "n", project_id: "p", parent_id: null, title: "我的行动", node_type: "task", planned_start: null, planned_end: null, description: "", status: "not_started", estimate_minutes: null } as PlanNode] });
     try {
       const { container } = render(<I18nProvider><MemoryRouter><PlanningPage view={view} /></MemoryRouter></I18nProvider>);
-      await screen.findByText("Capacity not verified");
-      if (view !== "timeline") expect(screen.getByText("我的行动")).toBeInTheDocument();
-      const authored = /我的项目|我的行动/g;
+      await screen.findByRole("heading", { name: view === "focus" ? "Today / This week" : view === "outline" ? "Goal outline" : "Timeline" });
+      if (view === "outline") expect(within(document.querySelector(".plan-outline") as HTMLElement).getByText("我的行动")).toBeInTheDocument();
+      const authored = /我的项目|我的行动|我的方向/g;
       expect(container.textContent?.replace(authored, "")).not.toMatch(/[\u3400-\u9fff]/);
       for (const element of container.querySelectorAll("[aria-label],[title],[placeholder]")) {
         for (const attribute of ["aria-label", "title", "placeholder"]) {
@@ -75,14 +351,14 @@ describe("planning workbench user paths", () => {
       }
     } finally { localStorage.clear(); }
   });
-  beforeEach(() => { vi.clearAllMocks(); vi.mocked(planService.read).mockResolvedValue(structuredClone(initial)); vi.mocked(planService.listPackages).mockResolvedValue({ exchange_directory: initial.exchange_directory, packages: [], snapshot_stale: false }); });
+beforeEach(() => { folderCatalogMock.value = { folders: [], projectFolderIds: {} }; vi.clearAllMocks(); workTreeMock.load.mockResolvedValue({ project: {}, graph: { nodes: [] } }); vi.mocked(planService.read).mockResolvedValue(structuredClone(initial)); vi.mocked(planService.listPackages).mockResolvedValue({ exchange_directory: initial.exchange_directory, packages: [], snapshot_stale: false }); });
   it("previews an operations file against a fresh visible master without writing or exporting", async () => {
     const user = userEvent.setup();
     const operations = [{ entity: "goal", action: "upsert", id: "g", data: { title: "待审方向" } }];
     const fresh = { ...structuredClone(initial), revision: 8, snapshot_stale: true };
     const importedPreview = { ...preview, master_id: initial.master_id, base_revision: 8, current_revision: 8, candidate_snapshot: { ...fresh, revision: 9, goals: [{ id: "g", parent_id: null, title: "待审方向", description: "仅为候选", success_criteria: "本人核对", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal" as const, status: "draft" as const }] } };
     vi.mocked(planService.previewManual).mockResolvedValue(importedPreview);
-    setup(); await screen.findByText("容量未核验");
+    setupDataSettings(); await screen.findByText("没有待采用的完整计划包");
     vi.mocked(planService.read).mockResolvedValue(fresh);
     const file = new File([JSON.stringify(operations)], "candidate-operations.json", { type: "application/json" });
     Object.defineProperty(file, "text", { value: async () => JSON.stringify(operations) });
@@ -103,7 +379,7 @@ describe("planning workbench user paths", () => {
     expect(planService.apply).not.toHaveBeenCalled();
   });
   it("rejects complete packages instead of stripping their identity and rebinding them", async () => {
-    const user = userEvent.setup(); setup(); await screen.findByText("容量未核验");
+    const user = userEvent.setup(); setupDataSettings(); await screen.findByText("没有待采用的完整计划包");
     const content = JSON.stringify({ master_id: "old-master", base_revision: 1, operations: [{ entity: "goal", action: "upsert", id: "g", data: { title: "旧建议" } }] });
     const file = new File([content], "old.plan.json", { type: "application/json" });
     Object.defineProperty(file, "text", { value: async () => content });
@@ -113,32 +389,44 @@ describe("planning workbench user paths", () => {
     expect(planService.previewManual).not.toHaveBeenCalled();
     expect(planService.apply).not.toHaveBeenCalled();
   });
-  it.each(["zh-CN", "en"])("localizes known evidence sources in %s without translating source data", async (locale) => {
-    localStorage.setItem("scheduleos.locale", locale);
-    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial), projects: [{ id: "p", name: "设置", archived_at: null } as PlanSnapshot["projects"][number]], nodes: [{ id: "n", project_id: "p", parent_id: null, title: "保留原文", node_type: "task", planned_start: null, planned_end: null, description: "", status: "not_started" } as PlanNode], evidence: ["manual", "codex", "自定义来源", "constructor", "toString", "__proto__"].map((source, index) => ({ id: String(index), node_id: "n", schedule_id: null, source, note: "证据原文", locator: "", recorded_at: "2026-10-19", verification: "pending" })) });
-    render(<I18nProvider><MemoryRouter><PlanningPage /></MemoryRouter></I18nProvider>);
-    await screen.findByText("保留原文");
-    expect(screen.getByText(locale === "en" ? /Manual entry/ : /手动记录/)).toBeInTheDocument();
-    expect(screen.getByText(locale === "en" ? /Codex entry/ : /Codex 记录/)).toBeInTheDocument();
-    expect(screen.getByText(/自定义来源/)).toBeInTheDocument();
-    expect(screen.getAllByText("证据原文")).toHaveLength(6);
-    for (const source of ["constructor", "toString", "__proto__"]) expect(screen.getByText(new RegExp(source))).toBeInTheDocument();
-    localStorage.clear();
+  it("checks off a plan action through the existing worktree service without adding edit controls", async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    const workNode = { id: "n", treeId: "tree-p", title: "Morning run", description: "", status: "not_started", weight: 1, includeInProgress: true, isOptional: false, nodeType: "task", positionX: 40, positionY: 60, width: 220, height: 80, deadline: null, metadata: {}, scheduleEntryId: null, scheduledDate: null };
+    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial),
+      goals: [{ id: "g", parent_id: null, title: "Current plan", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }],
+      projects: [{ id: "p", name: "Daily routine", goal_id: "g", archived_at: null } as PlanSnapshot["projects"][number]],
+      nodes: [{ id: "n", project_id: "p", tree_id: "tree-p", parent_id: null, title: "Morning run", node_type: "task", planned_start: todayKey(), planned_end: todayKey(), description: "", status: "not_started" } as PlanNode],
+      evidence: [{ id: "e", node_id: "n", schedule_id: null, source: "manual", note: "private evidence", locator: "", recorded_at: todayKey(), verification: "pending" }]
+    });
+    workTreeMock.load.mockResolvedValue({ project: { id: "p" }, graph: { nodes: [workNode] } });
+    const { container } = render(<MemoryRouter><PlanningPage view="focus" /></MemoryRouter>);
+    const check = await screen.findByRole("checkbox", { name: "Morning run" });
+    expect(check).toHaveAttribute("aria-checked", "false");
+    expect(check).toBeEnabled();
+    await user.click(check);
+    await waitFor(() => expect(workTreeMock.updateNode).toHaveBeenCalledWith("n", expect.objectContaining({ status: "completed" })));
+    expect(container.querySelectorAll(".spring-check")).toHaveLength(1);
+    expect(screen.queryByText("private evidence")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /编辑行动|追加证据|安排本周投入|打开画布|新增行动/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /审查状态/ })).not.toBeInTheDocument();
   });
   it("keeps an out-of-window ancestor so matching child actions remain visible", async () => {
-    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial), projects: [{ id: "p", name: "合成项目", archived_at: null } as PlanSnapshot["projects"][number]], nodes: [
+    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial), goals: [{ id: "g", parent_id: null, title: "合成方向", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }], projects: [{ id: "p", name: "合成项目", goal_id: "g", archived_at: null } as PlanSnapshot["projects"][number]], nodes: [
       { id: "parent", project_id: "p", parent_id: null, title: "远期分组", node_type: "container", planned_start: "2030-01-01", planned_end: "2030-01-02", description: "" },
       { id: "child", project_id: "p", parent_id: "parent", title: "窗口内子行动", node_type: "task", planned_start: null, planned_end: null, description: "", status: "not_started" }
     ] as PlanNode[] });
     setup("outline");
-    expect(await screen.findByText("窗口内子行动")).toBeInTheDocument();
-    expect(screen.getByText("远期分组")).toBeInTheDocument();
+    await screen.findByRole("combobox", { name: "合成方向审查状态" });
+    const outline = within(document.querySelector(".plan-outline") as HTMLElement);
+    expect(await outline.findByText("窗口内子行动")).toBeInTheDocument();
+    expect(outline.getByText("远期分组")).toBeInTheDocument();
   });
   it("reveals exact before and after values before risk adoption", async () => {
     const user = userEvent.setup();
-    vi.mocked(planService.listPackages).mockResolvedValue({ exchange_directory: initial.exchange_directory, snapshot_stale: false, packages: [{ name: "synthetic.plan.json", valid: true, error: null, package_id: "package", summary: "合成状态调整" }] });
+    vi.mocked(planService.listPackages).mockResolvedValue({ exchange_directory: initial.exchange_directory, snapshot_stale: false, packages: [{ name: "synthetic.plan.json", valid: true, error: null, package_id: "package", summary: "合成状态调整", already_applied: false }] });
     vi.mocked(planService.previewFile).mockResolvedValue({ ...preview, changes: [{ entity: "node", action: "upsert", id: "n", label: "合成行动", before: { status: "not_started" }, after: { status: "completed" } }] });
-    setup(); await user.click(await screen.findByRole("button", { name: "预览计划包" }));
+    setupDataSettings(); await user.click(await screen.findByRole("button", { name: "预览计划包" }));
     await user.click(await screen.findByText("查看字段新旧值"));
     expect(screen.getByLabelText("变更前")).toHaveTextContent("not_started");
     expect(screen.getByLabelText("变更后")).toHaveTextContent("completed");
@@ -147,9 +435,9 @@ describe("planning workbench user paths", () => {
   it("shows a rollback candidate as read-only content before adopting any change", async () => {
     const user = userEvent.setup();
     const candidate: PlanSnapshot = { ...structuredClone(initial), revision: 5, goals: [{ id: "candidate-goal", parent_id: null, title: "待审候选方向", description: "只在预览中存在", success_criteria: "经本人核验的成果", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "draft" }] };
-    vi.mocked(planService.listPackages).mockResolvedValue({ exchange_directory: initial.exchange_directory, snapshot_stale: false, packages: [{ name: "candidate.plan.json", valid: true, error: null, package_id: "package", summary: "合成候选" }] });
+    vi.mocked(planService.listPackages).mockResolvedValue({ exchange_directory: initial.exchange_directory, snapshot_stale: false, packages: [{ name: "candidate.plan.json", valid: true, error: null, package_id: "package", summary: "合成候选", already_applied: false }] });
     vi.mocked(planService.previewFile).mockResolvedValue({ ...preview, master_id: initial.master_id, candidate_snapshot: candidate });
-    setup();
+    setupDataSettings();
     await user.click(await screen.findByRole("button", { name: "预览计划包" }));
     expect(await screen.findByText("只在预览中存在")).toBeInTheDocument();
     expect(screen.getByText("经本人核验的成果")).toBeInTheDocument();
@@ -158,15 +446,14 @@ describe("planning workbench user paths", () => {
     expect(screen.queryByText("变更已保存到主本。")).not.toBeInTheDocument();
   });
   it("does not invent hours in the empty master and keeps all five windows accessible", async () => {
-    const user = userEvent.setup(); setup();
-    expect(await screen.findByText("容量未核验")).toBeInTheDocument();
-    expect(screen.getByText("没有待采用的完整计划包")).toBeInTheDocument();
+    const user = userEvent.setup(); setup("outline");
+    await screen.findByRole("heading", { name: "目标大纲" });
     for (const name of ["1 周", "1 个月", "3 个月", "1 年", "3 年"]) { const button = screen.getByRole("button", { name }); await user.click(button); expect(button).toHaveAttribute("aria-pressed", "true"); }
     expect(planService.previewManual).not.toHaveBeenCalled();
   });
   it("creates through preview and requires explicit confirmation before applying", async () => {
     const user = userEvent.setup(); vi.mocked(planService.previewManual).mockResolvedValue(preview); vi.mocked(planService.apply).mockResolvedValue({ package_id: "package", already_applied: false, revision: 5, snapshot_stale: false, export_error: null });
-    setup(); await screen.findByText("容量未核验");
+    setup("outline"); await screen.findByRole("heading", { name: "目标大纲" });
     await user.click(screen.getByRole("button", { name: "新增目标" }));
     await user.type(screen.getByLabelText("名称"), "合成验收目标");
     await user.click(screen.getByRole("button", { name: "预览变更" }));
@@ -177,8 +464,8 @@ describe("planning workbench user paths", () => {
     expect(await screen.findByText("变更已保存到主本。")).toBeInTheDocument();
   });
   it("previews incoming packages without auto adoption and locks stale changes", async () => {
-    const user = userEvent.setup(); vi.mocked(planService.listPackages).mockResolvedValue({ exchange_directory: initial.exchange_directory, snapshot_stale: false, packages: [{ name: "synthetic.plan.json", valid: true, error: null, package_id: "package", summary: "待采用合成包" }] });
-    vi.mocked(planService.previewFile).mockResolvedValue({ ...preview, current_revision: 8 }); setup();
+    const user = userEvent.setup(); vi.mocked(planService.listPackages).mockResolvedValue({ exchange_directory: initial.exchange_directory, snapshot_stale: false, packages: [{ name: "synthetic.plan.json", valid: true, error: null, package_id: "package", summary: "待采用合成包", already_applied: false }] });
+    vi.mocked(planService.previewFile).mockResolvedValue({ ...preview, current_revision: 8 }); setupDataSettings();
     await user.click(await screen.findByRole("button", { name: "预览计划包" }));
     expect(planService.previewFile).toHaveBeenCalledWith("synthetic.plan.json");
     await user.click(screen.getByRole("checkbox")); expect(screen.getByRole("button", { name: "采用到主本" })).toBeDisabled();
@@ -186,9 +473,9 @@ describe("planning workbench user paths", () => {
   });
   it.each(["revision", "master_id"] as const)("locks an already confirmed preview when the live %s changes", async (field) => {
     const user = userEvent.setup();
-    vi.mocked(planService.listPackages).mockResolvedValue({ exchange_directory: initial.exchange_directory, snapshot_stale: false, packages: [{ name: "review.plan.json", valid: true, error: null, package_id: "package", summary: "合成确认" }] });
+    vi.mocked(planService.listPackages).mockResolvedValue({ exchange_directory: initial.exchange_directory, snapshot_stale: false, packages: [{ name: "review.plan.json", valid: true, error: null, package_id: "package", summary: "合成确认", already_applied: false }] });
     vi.mocked(planService.previewFile).mockResolvedValue({ ...preview, master_id: initial.master_id });
-    setup();
+    setupDataSettings();
     await user.click(await screen.findByRole("button", { name: "预览计划包" }));
     await user.click(screen.getByRole("checkbox"));
     expect(screen.getByRole("button", { name: "采用到主本" })).toBeEnabled();
@@ -204,7 +491,7 @@ describe("planning workbench user paths", () => {
     const cause = "行动元数据损坏；已保留原数据，无法读取或修改固定开始时间。";
     vi.mocked(planService.read).mockRejectedValue(new Error(cause));
     try {
-      const { container } = render(<I18nProvider><MemoryRouter><PlanningPage /></MemoryRouter></I18nProvider>);
+      const { container } = render(<I18nProvider><MemoryRouter><PlanningPage view="outline" /></MemoryRouter></I18nProvider>);
       expect(await screen.findByRole("heading", { name: locale === "en" ? "Unable to load your plan" : "暂时无法读取计划" })).toBeInTheDocument();
       expect(screen.getByRole("alert")).toHaveTextContent(locale === "en" ? "The action metadata is damaged. The original data was preserved; its fixed start time cannot be read or modified." : cause);
       expect(screen.getByText(locale === "en" ? "The local plan data could not be read. Review the error above and try again. This page will not create demo data or overwrite existing projects." : "无法读取本机计划数据。请先查看上方错误并重新读取；此页面不会创建演示数据或覆盖现有项目。")).toBeInTheDocument();
@@ -212,49 +499,52 @@ describe("planning workbench user paths", () => {
       expect(screen.getByRole("link", { name: locale === "en" ? "Open data recovery settings" : "打开数据恢复设置" })).toHaveAttribute("href", "/settings");
       expect(screen.getByRole("link", { name: locale === "en" ? "Open calendar" : "打开原日历" })).toHaveAttribute("href", "/calendar");
       expect(screen.queryByText(/计划功能需要桌面应用|Planning requires the desktop app/)).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: locale === "en" ? "Add action" : "新增行动" })).toBeDisabled();
-      expect(screen.queryByText(locale === "en" ? "Capacity not verified" : "容量未核验")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: locale === "en" ? "Add action" : "新增行动" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("complementary", { name: locale === "en" ? "Fixed times & plan exchange" : "固定时段与计划交换" })).not.toBeInTheDocument();
       expect(planService.listPackages).not.toHaveBeenCalled();
       expect(planService.apply).not.toHaveBeenCalled();
       expect(planService.exportSnapshot).not.toHaveBeenCalled();
       if (locale === "en") expect(container.textContent).not.toMatch(/[\u3400-\u9fff]/);
       vi.mocked(planService.read).mockResolvedValue(structuredClone(initial));
       await userEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: locale === "en" ? "Reload" : "重试读取" }));
-      expect(await screen.findByText(locale === "en" ? "Capacity not verified" : "容量未核验")).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: locale === "en" ? "Goal outline" : "目标大纲" })).toBeInTheDocument();
       expect(planService.read).toHaveBeenCalledTimes(2);
       expect(screen.queryByRole("heading", { name: locale === "en" ? "Unable to load your plan" : "暂时无法读取计划" })).not.toBeInTheDocument();
     } finally { localStorage.clear(); }
   });
   it("exports stale feedback after reading without pretending an export failure lost the master", async () => {
     vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial), snapshot_stale: true });
-    vi.mocked(planService.exportSnapshot).mockRejectedValue(new Error("合成导出失败")); setup();
+    vi.mocked(planService.exportSnapshot).mockRejectedValue(new Error("合成导出失败")); setupDataSettings();
     expect(await screen.findByText(/主本已读取，但反馈快照导出失败/)).toBeInTheDocument();
-    expect(screen.getByText("容量未核验")).toBeInTheDocument();
+    expect(screen.getByText("没有待采用的完整计划包")).toBeInTheDocument();
     expect(planService.exportSnapshot).toHaveBeenCalledOnce();
   });
   it.each(["zh-CN", "en"])("keeps legacy actions visible with an honest metadata warning in %s", async (locale) => {
     localStorage.setItem("scheduleos.locale", locale);
     const warning = "行动元数据损坏；已保留原数据，无法读取或修改固定开始时间。";
     vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial),
-      projects: [{ id: "p", name: "合成项目", archived_at: null } as PlanSnapshot["projects"][number]],
+      goals: [{ id: "g", parent_id: null, title: "合成方向", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }],
+      projects: [{ id: "p", name: "合成项目", goal_id: "g", archived_at: null } as PlanSnapshot["projects"][number]],
       nodes: [
         { id: "legacy", project_id: "p", parent_id: null, title: "合成旧行动", description: "保留原始内容", node_type: "task", status: "not_started", planned_start: null, planned_end: null, appointment_start_minute: null, metadata_warning: warning },
         { id: "valid", project_id: "p", parent_id: null, title: "合成可用行动", description: "", node_type: "task", status: "not_started", planned_start: null, planned_end: null, appointment_start_minute: null }
       ] as PlanNode[] });
     try {
-      const { container } = render(<I18nProvider><MemoryRouter><PlanningPage /></MemoryRouter></I18nProvider>);
-      expect(await screen.findByText("合成旧行动")).toBeInTheDocument();
-      expect(screen.getByText("合成可用行动")).toBeInTheDocument();
-      expect(screen.getByText("保留原始内容")).toBeInTheDocument();
+      const { container } = render(<I18nProvider><MemoryRouter><PlanningPage view="outline" /></MemoryRouter></I18nProvider>);
+      await screen.findByRole("combobox", { name: locale === "en" ? "合成方向 review status" : "合成方向审查状态" });
+      const outline = within(document.querySelector(".plan-outline") as HTMLElement);
+      expect(await outline.findByText("合成旧行动")).toBeInTheDocument();
+      expect(outline.getByText("合成可用行动")).toBeInTheDocument();
+      expect(outline.getByText("保留原始内容")).toBeInTheDocument();
       const status = screen.getByRole("status");
       expect(status).toHaveTextContent(locale === "en" ? "Action metadata needs review" : "行动元数据需要核对");
-      expect(status).toHaveTextContent(locale === "en" ? "Some legacy action metadata could not be read (1 affected). The original data was preserved. Those actions are read-only in the plan editor; their fixed start times need review. Effort and execution evidence can still be recorded." : "有 1 个旧行动的扩展信息无法解析；原始数据已保留。这些行动在计划编辑器中暂只读，固定开始时间待核；仍可记录投入与执行证据。");
+      expect(status).toHaveTextContent(locale === "en" ? "1 legacy actions have metadata that the current parser cannot read, or an invalid fixed-start minute. The original values are unchanged, so each read repeats this warning. This does not mean the plan master is missing or that original content was lost." : "有 1 个旧行动的扩展元数据不符合当前解析规则，或固定开始分钟无效。原值未修改；每次读取都会重新检查，所以提示会持续显示。这不是主本缺失，也不能据此断定原始内容丢失。");
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(screen.queryByRole("heading", { name: locale === "en" ? "Unable to load your plan" : "暂时无法读取计划" })).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: locale === "en" ? "Add action" : "新增行动" })).toBeEnabled();
+      expect(screen.queryByRole("button", { name: locale === "en" ? "Add action" : "新增行动" })).not.toBeInTheDocument();
       expect(screen.getByRole("link", { name: locale === "en" ? "Open data recovery settings" : "打开数据恢复设置" })).toHaveAttribute("href", "/settings");
       expect(planService.apply).not.toHaveBeenCalled();
-      if (locale === "en") expect(container.textContent?.replace(/合成项目|合成旧行动|合成可用行动|保留原始内容/g, "")).not.toMatch(/[\u3400-\u9fff]/);
+      if (locale === "en") expect(container.textContent?.replace(/合成方向|合成项目|合成旧行动|合成可用行动|保留原始内容/g, "")).not.toMatch(/[\u3400-\u9fff]/);
     } finally { localStorage.clear(); }
   });
 });

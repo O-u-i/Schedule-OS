@@ -22,12 +22,13 @@ const PRE_RESTORE_FILE: &str = "personal-schedule-os.pre-restore.sqlite3";
 const PRE_V3_MIGRATION_FILE: &str = "personal-schedule-os.pre-v3.sqlite3";
 const PRE_V9_MIGRATION_FILE: &str = "personal-schedule-os.pre-v9.sqlite3";
 const PRE_V10_MIGRATION_FILE: &str = "personal-schedule-os.pre-v10.sqlite3";
+const PRE_V13_MIGRATION_FILE: &str = "personal-schedule-os.pre-v13.sqlite3";
 const PACKAGE_DATABASE_FILE: &str = "personal-schedule-os.sqlite3";
 const PACKAGE_MANIFEST_FILE: &str = "manifest.json";
 const PACKAGE_UI_STATE_FILE: &str = "ui-state.json";
 const PACKAGE_README_FILE: &str = "README.txt";
 const PACKAGE_FORMAT: &str = "personal-schedule-os-data-package";
-const PACKAGE_SCHEMA_VERSION: u64 = 12;
+const PACKAGE_SCHEMA_VERSION: u64 = 13;
 
 fn validate_restore_database(path: &Path) -> Result<u64, String> {
     let connection = Connection::open_with_flags(
@@ -75,13 +76,41 @@ fn validate_restore_database(path: &Path) -> Result<u64, String> {
             if !exists { return Err(format!("备份缺少计划数据表：{table}")); }
         }
     }
+    if version >= 13 {
+        for (table, required_columns) in [
+            ("agenda_items", &["id", "title", "scheduled_date", "start_minute", "end_minute", "status", "created_at", "updated_at"][..]),
+            ("routine_checkins", &["scheduled_date", "recorded_at"][..]),
+        ] {
+            let exists: bool = connection
+                .query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)", [table], |row| row.get(0))
+                .map_err(|error| format!("无法检查作息数据表：{error}"))?;
+            if !exists { return Err(format!("备份缺少作息数据表：{table}")); }
+            if let Some(column) = missing_required_column(&connection, table, required_columns)? {
+                return Err(format!("备份缺少作息数据列：{table}.{column}"));
+            }
+        }
+    }
     Ok(version)
+}
+
+fn missing_required_column(connection: &Connection, table: &str, required: &[&str]) -> Result<Option<String>, String> {
+    let mut statement = connection.prepare("SELECT name FROM pragma_table_info(?1)")
+        .map_err(|error| format!("无法检查作息数据列：{error}"))?;
+    let rows = statement.query_map([table], |row| row.get::<_, String>(0))
+        .map_err(|error| format!("无法读取作息数据列：{error}"))?;
+    let mut actual = Vec::new();
+    for row in rows { actual.push(row.map_err(|error| format!("无法读取作息数据列：{error}"))?); }
+    Ok(required.iter().find(|column| !actual.iter().any(|name| name == **column)).map(|column| (*column).to_string()))
 }
 
 fn sqlite_sidecar_path(database: &Path, suffix: &str) -> PathBuf {
     let mut value = OsString::from(database.as_os_str());
     value.push(suffix);
     PathBuf::from(value)
+}
+
+fn should_exit_on_window_close(label: &str) -> bool {
+    label == "main"
 }
 
 fn remove_sqlite_sidecars(database: &Path) -> Result<(), String> {
@@ -389,6 +418,27 @@ fn backup_before_v10_migration(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn backup_before_v13_migration(app: &AppHandle) -> Result<(), String> {
+    let database = app_data_file(app, DATABASE_FILE)?;
+    let backup = app_data_file(app, PRE_V13_MIGRATION_FILE)?;
+    backup_v13_database(&database, &backup)
+}
+
+fn backup_v13_database(database: &Path, backup: &Path) -> Result<(), String> {
+    if !database.is_file() || backup.exists() { return Ok(()); }
+    let connection = Connection::open_with_flags(
+        database,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ).map_err(|error| format!("无法读取 v13 迁移前数据库：{error}"))?;
+    let version: u64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|error| format!("无法读取 v13 迁移前 schema：{error}"))?;
+    if version < 13 {
+        connection.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])
+            .map_err(|error| format!("创建 v13 一致安全副本失败：{error}"))?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn export_data_package(
     app: AppHandle,
@@ -643,6 +693,12 @@ pub fn run() {
             sql: normalized_migration_sql(include_str!("../migrations/0012_stable_recurring_reads.sql")),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 13,
+            description: "add_temporary_agenda_and_routine_checkins",
+            sql: normalized_migration_sql(include_str!("../migrations/0013_temporary_agenda.sql")),
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()
@@ -653,6 +709,7 @@ pub fn run() {
                     backup_before_v3_migration(app)
                         .and_then(|_| backup_before_v9_migration(app))
                         .and_then(|_| backup_before_v10_migration(app))
+                        .and_then(|_| backup_before_v13_migration(app))
                         .and_then(|_| planning::backup_before_migration(app))
                         .map_err(|error| std::io::Error::other(error).into())
                 })
@@ -699,8 +756,15 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+                // The widget remains a tray surface, but closing the main window must
+                // actually terminate this instance so a second launch cannot leave a
+                // hidden process behind.
+                if window.label() == "widget" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                } else if should_exit_on_window_close(window.label()) {
+                    window.app_handle().exit(0);
+                }
             }
         })
         .run(tauri::generate_context!())
@@ -710,9 +774,10 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        ensure_database_writable, ensure_sqlite_extension, ensure_zip_extension,
+        backup_v13_database, ensure_database_writable, ensure_sqlite_extension, ensure_zip_extension,
         extract_data_package, normalized_migration_sql, probe_database_writable,
         remove_sqlite_sidecars, validate_restore_database, write_data_package,
+        should_exit_on_window_close,
     };
     use rusqlite::{params, Connection};
     use std::fs;
@@ -730,6 +795,47 @@ mod tests {
         ))
     }
 
+    fn routine_test_file(suffix: &str) -> PathBuf {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-artifacts");
+        fs::create_dir_all(&directory).expect("create ignored test artifact directory");
+        directory.join(format!("v13-{}-{nonce}.{suffix}", std::process::id()))
+    }
+
+    #[test]
+    fn creates_one_consistent_pre_v13_backup_before_schema_upgrade() {
+        let database = routine_test_file("sqlite3");
+        let backup = routine_test_file("pre-v13.sqlite3");
+        {
+            let connection = Connection::open(&database).expect("create source database");
+            connection.execute_batch("CREATE TABLE marker(value TEXT); INSERT INTO marker VALUES('preserved'); PRAGMA user_version=12;").expect("prepare v12 schema");
+        }
+        backup_v13_database(&database, &backup).expect("create pre-migration backup");
+        backup_v13_database(&database, &backup).expect("existing backup is not replaced");
+        let original = Connection::open(&database).expect("open source");
+        let copied = Connection::open_with_flags(&backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).expect("open backup read only");
+        assert_eq!(original.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 12);
+        assert_eq!(copied.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 12);
+        assert_eq!(copied.query_row("SELECT value FROM marker", [], |row| row.get::<_, String>(0)).unwrap(), "preserved");
+        assert!(backup_v13_database(Path::new("missing.sqlite3"), &routine_test_file("missing.sqlite3")).is_ok());
+    }
+
+    #[test]
+    fn validates_v13_routine_tables_in_restored_packages() {
+        let database = routine_test_file("restore.sqlite3");
+        let connection = Connection::open(&database).expect("create package database");
+        connection.execute_batch("CREATE TABLE projects(id TEXT); CREATE TABLE project_schedules(id TEXT); CREATE TABLE planning_goals(id TEXT); CREATE TABLE planning_state(id INTEGER); CREATE TABLE planning_commitments(id TEXT); CREATE TABLE planning_budgets(id TEXT); CREATE TABLE planning_constraints(id TEXT); CREATE TABLE planning_evidence(id TEXT); CREATE TABLE planning_receipts(id TEXT); PRAGMA user_version=13;").expect("create v13 plan schema");
+        connection.execute_batch("CREATE TABLE agenda_items(id TEXT); CREATE TABLE routine_checkins(date TEXT);").expect("add routine tables");
+        let error = validate_restore_database(&database).unwrap_err();
+        assert!(error.contains("agenda_items.title"), "{error}");
+        connection.execute_batch("ALTER TABLE agenda_items ADD COLUMN title TEXT;").expect("add required agenda title");
+        assert!(validate_restore_database(&database).unwrap_err().contains("agenda_items.scheduled_date"));
+        connection.execute_batch("ALTER TABLE agenda_items ADD COLUMN scheduled_date TEXT; ALTER TABLE agenda_items ADD COLUMN start_minute INTEGER; ALTER TABLE agenda_items ADD COLUMN end_minute INTEGER; ALTER TABLE agenda_items ADD COLUMN status TEXT; ALTER TABLE agenda_items ADD COLUMN created_at TEXT; ALTER TABLE agenda_items ADD COLUMN updated_at TEXT;").expect("complete agenda columns");
+        assert!(validate_restore_database(&database).unwrap_err().contains("routine_checkins.scheduled_date"));
+        connection.execute_batch("ALTER TABLE routine_checkins RENAME COLUMN date TO recorded_at; ALTER TABLE routine_checkins ADD COLUMN scheduled_date TEXT;").expect("complete check-in columns");
+        assert_eq!(validate_restore_database(&database).expect("valid v13 package"), 13);
+    }
+
     #[test]
     fn native_interface_labels_use_one_language_and_reject_unknown_locales() {
         assert_eq!(super::interface_labels("zh-CN").unwrap(), ["打开主窗口", "打开桌面缩略窗", "退出", "今日推进"]);
@@ -737,6 +843,12 @@ mod tests {
         assert!(super::interface_labels("en").unwrap().iter().all(|label| label.is_ascii()));
         assert!(super::interface_labels("fr").is_err());
         assert!(super::interface_labels("").is_err());
+    }
+
+    #[test]
+    fn closing_main_exits_the_process_while_widget_close_keeps_tray_surface() {
+        assert!(should_exit_on_window_close("main"));
+        assert!(!should_exit_on_window_close("widget"));
     }
 
     #[test]

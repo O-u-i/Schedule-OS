@@ -1,9 +1,10 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WeeklyReference } from "./WeeklyReference";
 import { buildReferenceWeek, DEFAULT_REFERENCE_TEMPLATE } from "./weeklyReferenceDomain";
 import { weeklyReferenceService } from "./weeklyReferenceService";
+import { agendaService, type RoutineEvent } from "../routine/agendaService";
 import { I18nProvider } from "../../shared/i18n";
 import { invoke } from "@tauri-apps/api/core";
 import Database from "@tauri-apps/plugin-sql";
@@ -11,11 +12,29 @@ import type { FixedConstraint } from "./types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: () => false }));
 vi.mock("@tauri-apps/plugin-sql", () => ({ default: { load: vi.fn() } }));
+vi.mock("../routine/agendaService", () => ({ agendaService: {
+  listPending: vi.fn(), listRange: vi.fn(), getCheckin: vi.fn(), createPending: vi.fn(), createScheduled: vi.fn(),
+  schedule: vi.fn(), updateScheduled: vi.fn(), cancel: vi.fn(), checkIn: vi.fn()
+} }));
 
 const course = (id: string, day = 1, start = 480, end = 600): FixedConstraint => ({ id, title: `课程 ${id}`, day_of_week: day, start_minute: start, end_minute: end, start_date: null, end_date: null, status: "active" });
+function makeDataTransfer() {
+  const values: Record<string, string> = {};
+  return { get types() { return Object.keys(values); }, setData: (type: string, value: string) => { values[type] = value; }, getData: (type: string) => values[type] ?? "", effectAllowed: "", dropEffect: "" };
+}
+function dragEvent(type: string, dataTransfer: ReturnType<typeof makeDataTransfer>, clientY = 0) {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperties(event, { dataTransfer: { value: dataTransfer }, clientY: { value: clientY } });
+  return event;
+}
 
 describe("weekly reference, separate from check-ins", () => {
-  beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); });
+  beforeEach(() => {
+    localStorage.clear(); vi.clearAllMocks();
+    vi.mocked(agendaService.listPending).mockResolvedValue([]);
+    vi.mocked(agendaService.listRange).mockResolvedValue([]);
+    vi.mocked(agendaService.getCheckin).mockResolvedValue(null);
+  });
   it("renders seven real weekdays from fixed periods and navigates weeks without writes", async () => {
     const setItem = vi.spyOn(Storage.prototype, "setItem");
     const snapshot = { constraints: [course("Monday"), course("Sunday", 7)] };
@@ -25,13 +44,33 @@ describe("weekly reference, separate from check-ins", () => {
     expect(within(grid).getAllByRole("columnheader")).toHaveLength(8);
     expect(within(grid).getByText("课程 Monday")).toBeInTheDocument();
     expect(within(grid).getByText("课程 Sunday")).toBeInTheDocument();
-    expect(screen.getByText(/只作参考/)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "每周作息参考" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "每周作息参考" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "下一周" }));
     expect(screen.getByText("2026-10-26 — 2026-11-01")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "本周" }));
     expect(snapshot).toEqual(before);
     expect(setItem).not.toHaveBeenCalled();
     setItem.mockRestore();
+  });
+  it("treats planned appointments with a known start and unknown end as occupied points", async () => {
+    const show = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value(this: HTMLDialogElement) { this.setAttribute("open", ""); } });
+    const snapshot = {
+      constraints: [],
+      nodes: [{ id: "fe", project_id: "p", tree_id: "t", parent_id: null, title: "FE meeting", description: "", status: "not_started" as const, node_type: "action", planned_start: "2026-10-22", planned_end: "2026-10-22", deadline: null, estimate_minutes: null, appointment_start_minute: 1200, acceptance_criteria: "", scheduled_date: null, include_in_progress: 0 }]
+    };
+    try {
+      render(<WeeklyReference snapshot={snapshot} today="2026-10-21" />);
+      const appointment = screen.getByRole("button", { name: /FE meeting/ });
+      expect(appointment).toHaveTextContent("20:00");
+      expect(appointment).toHaveAttribute("aria-haspopup", "dialog");
+      await userEvent.click(appointment);
+      expect(within(screen.getByRole("dialog", { name: "详情" })).getByText("FE meeting")).toBeVisible();
+    } finally {
+      if (show) Object.defineProperty(HTMLDialogElement.prototype, "showModal", show);
+      else Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+    }
   });
   it("uses date ranges and status instead of repeating expired courses into every week", () => {
     const classes = [
@@ -102,8 +141,8 @@ describe("weekly reference, separate from check-ins", () => {
     const fixed = days[0].periods.filter(item => item.kind === "fixed");
     expect(fixed.find(item => item.id === "early")).toMatchObject({ start: 480, end: 600, lanes: 2 });
     expect(fixed.find(item => item.id === "overlap")).toMatchObject({ start: 540, end: 660, lane: 1 });
-    expect(days[0].periods.find(item => item.id === "morning")).toMatchObject({ start: 420, end: 450 });
-    expect(days[6].periods.find(item => item.id === "rest")).toMatchObject({ start: 1350, end: 1440 });
+    expect(days[0].periods.find(item => item.id === "morning")).toMatchObject({ start: 420, end: 435 });
+    expect(days[6].periods.find(item => item.id === "rest")).toMatchObject({ start: 1320, end: 1440 });
     for (const day of days) for (const suggestion of day.periods.filter(item => item.kind === "suggestion")) {
       expect(day.periods.filter(item => item.kind === "fixed").every(item => suggestion.end <= item.start || suggestion.start >= item.end)).toBe(true);
     }
@@ -111,9 +150,13 @@ describe("weekly reference, separate from check-ins", () => {
   });
   it("does not call an unregistered day free time or force suggestions into a full fixed day", () => {
     const days = buildReferenceWeek([course("all-day", 1, 0, 1440)], "2026-10-21");
-    expect(days[0].periods).toHaveLength(1);
+    expect(days[0].periods.filter(item => item.kind === "fixed")).toHaveLength(1);
+    expect(days[0].periods.filter(item => item.kind === "fixed")[0]).toMatchObject({ start: 0, end: 1440 });
+    expect(days[0].overlaps).toBe(true);
+    expect(days[0].periods.some(item => item.kind === "suggestion")).toBe(false);
     expect(days[0].unavailable).toContain("午餐");
-    expect(days[4].periods.every(item => item.kind === "suggestion")).toBe(true);
+    expect(days[4].periods.some(item => item.kind === "fixed")).toBe(false);
+    expect(days[4].periods.some(item => item.kind === "sleep")).toBe(true);
     render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-10-21" />);
     expect(screen.getByText(/空白不代表可用容量/)).toBeInTheDocument();
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
@@ -125,12 +168,12 @@ describe("weekly reference, separate from check-ins", () => {
     const wake = screen.getByLabelText("起床参考时间");
     await user.clear(wake); await user.type(wake, "08:30");
     await user.click(screen.getByRole("button", { name: "保存参考模板" }));
-    expect(screen.getByRole("status")).toHaveTextContent("参考模板已保存到本机，未创建打卡任务。");
+    expect(screen.getByRole("status")).toHaveTextContent("参考模板已保存到本机；运动时间仍只是可调整参考。未创建计划或打卡。");
     expect(weeklyReferenceService.read().template.wake).toBe(510);
     expect(Object.keys(localStorage)).toEqual(["scheduleos.weekly-reference.v1"]);
     unmount();
     render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-11-01" />);
-    expect(screen.getAllByText((_, element) => element?.tagName === "TIME" && element.textContent === "08:30–09:00")).toHaveLength(7);
+    expect(screen.getAllByText((_, element) => element?.tagName === "TIME" && element.textContent === "08:30–08:45")).toHaveLength(7);
   });
   it("keeps malformed stored data untouched and reports an explicit-save failure", async () => {
     localStorage.setItem("scheduleos.weekly-reference.v1", "bad-original");
@@ -148,7 +191,116 @@ describe("weekly reference, separate from check-ins", () => {
   it("rejects invalid times rather than silently normalizing them", () => {
     expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, wake: NaN })).toThrow("请填写有效的参考时间。");
     expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, bedtime: 180 })).toThrow("请填写有效的参考时间。");
+    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, quizDay: "7" as unknown as number })).toThrow("请填写有效的参考时间。");
+    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, weekdayMeals: { 1: { breakfast: 480 } as { lunch?: number } } })).toThrow("请填写有效的参考时间。");
+    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, sleepLatencyMinutes: 181 })).toThrow("请填写有效的参考时间。");
+    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, runningMinutes: 181 })).toThrow("请填写有效的参考时间。");
+    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, preparationMinutes: 181 })).toThrow("请填写有效的参考时间。");
     expect(localStorage.length).toBe(0);
+  });
+  it("adds new optional fields to an older local template without losing saved preferences", () => {
+    localStorage.setItem("scheduleos.weekly-reference.v1", JSON.stringify({ wake: 510, bedtime: 1350, lunch: 750, dinner: 1080, walk: 990 }));
+    const saved = weeklyReferenceService.read();
+    expect(saved.warning).toBe("");
+    expect(saved.template.wake).toBe(510);
+    expect(saved.template.englishStart).toBe(1140);
+    expect(saved.template.sleepMinutes).toBe(540);
+    expect(saved.template.runningDays).toEqual(DEFAULT_REFERENCE_TEMPLATE.runningDays);
+    expect(saved.template.fitnessDays).toEqual(DEFAULT_REFERENCE_TEMPLATE.fitnessDays);
+    expect(saved.template.ballDays).toEqual([]);
+    expect(localStorage.getItem("scheduleos.weekly-reference.v1")).not.toContain("englishStart");
+  });
+  it("requires weekly running and fitness references while keeping ball sport optional", () => {
+    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, runningDays: [] })).toThrow("请填写有效的参考时间。");
+    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, fitnessDays: [] })).toThrow("请填写有效的参考时间。");
+    weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, ballDays: [] });
+    expect(weeklyReferenceService.read().template.ballDays).toEqual([]);
+  });
+  it("persists a moved routine period as a date-specific template override", () => {
+    weeklyReferenceService.movePeriod("2026-10-24", "2026-10-20", "running", 480);
+    expect(weeklyReferenceService.read().template.periodOverrides).toEqual({ "2026-10-24:running": -1, "2026-10-20:running": 480 });
+    expect(buildReferenceWeek([], "2026-10-21", weeklyReferenceService.read().template)[1].periods.find(item => item.id === "running")?.start).toBe(480);
+  });
+  it("rejects a routine template drop onto fixed time without changing the saved template", () => {
+    expect(() => weeklyReferenceService.movePeriod("2026-10-24", "2026-10-20", "running", 540, [course("fixed", 2, 480, 600)])).toThrow("该半小时时段被固定安排或睡眠占用，请选择其他时段。");
+    expect(weeklyReferenceService.read().template.periodOverrides).toEqual({});
+  });
+  it("drops a pending item into the matching weekday and half-hour slot through the agenda service", async () => {
+    const pending: RoutineEvent = { id: "temp", title: "FE paper", scheduledDate: null, startMinute: null, endMinute: null, status: "pending", updatedAt: "v1" };
+    vi.mocked(agendaService.listPending).mockResolvedValue([pending]);
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    const { container } = render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-10-21" />);
+    try {
+      const item = await screen.findByRole("button", { name: /FE paper/ });
+      const transfer = makeDataTransfer();
+      fireEvent(item, dragEvent("dragstart", transfer));
+      const target = container.querySelector<HTMLElement>('[data-reference-date="2026-10-22"]')!;
+      vi.spyOn(target, "getBoundingClientRect").mockReturnValue({ x: 0, y: 100, top: 100, left: 0, right: 200, bottom: 1252, width: 200, height: 1152, toJSON: () => ({}) });
+      fireEvent(target, dragEvent("drop", transfer, 124));
+      await waitFor(() => expect(agendaService.schedule).toHaveBeenCalledWith("temp", { date: "2026-10-22", startMinute: 450, endMinute: null, expectedUpdatedAt: "v1" }));
+      expect(agendaService.updateScheduled).not.toHaveBeenCalled();
+      expect(container.querySelectorAll('[data-reference-date="2026-10-22"] [draggable="true"]')).toBeTruthy();
+    } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
+  });
+  it("moves a scheduled one-time item by updating the same linked record and preserving its duration", async () => {
+    const meeting: RoutineEvent = { id: "meeting", title: "FE meeting", scheduledDate: "2026-10-22", startMinute: 780, endMinute: 840, status: "scheduled", updatedAt: "v2" };
+    vi.mocked(agendaService.listRange).mockResolvedValue([meeting]);
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    const { container } = render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-10-21" />);
+    try {
+      const item = await screen.findByRole("button", { name: /FE meeting/ });
+      expect(item).toHaveAttribute("draggable", "true");
+      const transfer = makeDataTransfer();
+      fireEvent(item, dragEvent("dragstart", transfer));
+      const target = container.querySelector<HTMLElement>('[data-reference-date="2026-10-22"]')!;
+      vi.spyOn(target, "getBoundingClientRect").mockReturnValue({ x: 0, y: 100, top: 100, left: 0, right: 200, bottom: 1252, width: 200, height: 1152, toJSON: () => ({}) });
+      fireEvent(target, dragEvent("drop", transfer, 124));
+      await waitFor(() => expect(agendaService.updateScheduled).toHaveBeenCalledWith("meeting", {
+        date: "2026-10-22", startMinute: 450, endMinute: 510, title: "FE meeting", expectedUpdatedAt: "v2"
+      }));
+      expect(agendaService.schedule).not.toHaveBeenCalled();
+      expect(agendaService.createPending).not.toHaveBeenCalled();
+    } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
+  });
+  it("opens a calendar-linked event on the weekly board and keeps cancellation available without a duplicate list", async () => {
+    const previousHash = window.location.hash;
+    const show = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
+    const close = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "close");
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value(this: HTMLDialogElement) { this.setAttribute("open", ""); } });
+    Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute("open"); this.dispatchEvent(new Event("close")); } });
+    const meeting: RoutineEvent = { id: "meeting", title: "FE meeting", scheduledDate: "2026-10-22", startMinute: 780, endMinute: 840, status: "scheduled", updatedAt: "v2" };
+    vi.mocked(agendaService.listRange).mockResolvedValue([meeting]);
+    vi.mocked(agendaService.cancel).mockResolvedValue(undefined);
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    window.location.hash = "#/weekly?date=2026-10-22&event=meeting";
+    try {
+      const user = userEvent.setup();
+      render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-10-21" />);
+      const detail = await screen.findByRole("dialog", { name: "详情" });
+      expect(within(detail).getByText("FE meeting")).toBeVisible();
+      expect(screen.queryByRole("region", { name: "对应日期的临时日程" })).not.toBeInTheDocument();
+      await user.click(within(detail).getByRole("button", { name: "取消临时日程" }));
+      await waitFor(() => expect(agendaService.cancel).toHaveBeenCalledWith("meeting", "v2"));
+    } finally {
+      window.location.hash = previousHash;
+      Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+      if (show) Object.defineProperty(HTMLDialogElement.prototype, "showModal", show); else Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+      if (close) Object.defineProperty(HTMLDialogElement.prototype, "close", close); else Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+    }
+  });
+  it("moves a routine template block through the date override while fixed classes stay locked", async () => {
+    const { container } = render(<WeeklyReference snapshot={{ constraints: [course("class", 2, 480, 600)] }} today="2026-10-21" />);
+    const source = container.querySelector<HTMLElement>('[data-reference-date="2026-10-24"]')!;
+    const target = container.querySelector<HTMLElement>('[data-reference-date="2026-10-20"]')!;
+    const run = source.querySelector<HTMLButtonElement>('[title*="晨跑"]')!;
+    expect(run).toHaveAttribute("draggable", "true");
+    expect(target.querySelector('[title*="课程 class"]')).toHaveAttribute("draggable", "false");
+    const transfer = makeDataTransfer();
+    fireEvent(run, dragEvent("dragstart", transfer));
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue({ x: 0, y: 100, top: 100, left: 0, right: 200, bottom: 1252, width: 200, height: 1152, toJSON: () => ({}) });
+    fireEvent(target, dragEvent("drop", transfer, 244));
+    await waitFor(() => expect(weeklyReferenceService.read().template.periodOverrides).toEqual({ "2026-10-24:running": -1, "2026-10-20:running": 600 }));
+    expect(screen.getByText("参考模板时段已调整；固定课表和临时事项未修改。")).toBeInTheDocument();
   });
   it("uses localized weekday names and preserves user-authored course names", () => {
     localStorage.setItem("scheduleos.locale", "en");

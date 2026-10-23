@@ -27,7 +27,14 @@ const paths = {
   trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7",
   copy: "M8 8h13v13H8zM16 8V3H3v13h5",
   panel: "M3 3h18v18H3zM9 3v18",
-  minus: "M5 12h14"
+  minus: "M5 12h14",
+  file: "M6 3h8l5 5v13H6zM14 3v6h5M9 13h7M9 17h7",
+  "folder-plus": "M3 7h6l2-2h10v14H3zM12 12h6M15 9v6",
+  "file-plus": "M6 3h8l5 5v13H6zM14 3v6h5M12 13v6M9 16h6",
+  "collapse-all": "M4 4h16v16H4zM7 8h10M7 12h10M7 16h10",
+  "expand-all": "M4 4h16v16H4zM7 8h4M9 6v4M13 8h4M15 6v4M7 15h10M9 13v4M15 13v4",
+  "sort-asc": "M4 7h10M4 12h7M4 17h4M18 19V5M15 8l3-3 3 3",
+  "sort-desc": "M4 7h4M4 12h7M4 17h10M18 5v14M15 16l3 3 3-3"
 } as const;
 export type WorkspaceIconName = keyof typeof paths;
 export function WorkspaceIcon({ name, ...props }: SVGProps<SVGSVGElement> & { name: WorkspaceIconName }) {

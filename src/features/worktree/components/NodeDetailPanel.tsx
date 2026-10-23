@@ -1,4 +1,5 @@
 import { useI18n } from "../../../shared/i18n";
+import { GlideSelect } from "../../../shared/components/GlideSelect";
 import { useEffect, useState, type FormEvent } from "react";
 import type { Project } from "../../projects/domain";
 import { NODE_STATUSES, type WorkNode, type WorkNodeDraft, type WorkNodeStatus } from "../types";
@@ -16,7 +17,6 @@ interface Props {
   onSchedule: (date: string) => Promise<void>;
   onProgressMode: (mode: Project["progressMode"]) => Promise<void>;
   onEditProject: () => void;
-  onArchive: () => Promise<void>;
   onReset: () => Promise<void>;
   onClose?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -109,14 +109,14 @@ export function NodeDetailPanel(props: Props) {
           </label>
           <label className="field">
             <span>{t("状态")}</span>
-            <select
+            <GlideSelect
               value={draft.status}
               onChange={(event) => setDraft({ ...draft, status: event.target.value as WorkNodeStatus })}
             >
               {availableStatuses.map((status) => (
                 <option key={status} value={status}>{t(workTreeService.statusLabel(status))}</option>
               ))}
-            </select>
+            </GlideSelect>
           </label>
           <div className="form__grid">
             {!isCheckInMode && <label className="field">
@@ -165,15 +165,14 @@ export function NodeDetailPanel(props: Props) {
           <p>{props.project.description || t("尚未填写项目说明。")}</p>
           {!isCheckInMode && <label className="field">
             <span>{t("进度模式")}</span>
-            <select value={props.project.progressMode} disabled={saving || props.busy} onChange={(event) => void perform(() => props.onProgressMode(event.target.value as Project["progressMode"]))}>
+            <GlideSelect value={props.project.progressMode} disabled={saving || props.busy} onChange={(event) => void perform(() => props.onProgressMode(event.target.value as Project["progressMode"]))}>
               <option value="average">{t("平均节点")}</option>
               <option value="weighted">{t("节点权重")}</option>
-            </select>
+            </GlideSelect>
           </label>}
           <p>{isCheckInMode ? t("累计打卡率") : t("当前自动进度")}：<strong>{props.project.currentProgress}%</strong></p>
           <button className="button button--soft" onClick={props.onEditProject}>{t("编辑项目名称与说明")}</button>
           <details className="workspace-danger-zone"><summary>{t("项目管理")}</summary>
-          <button className="button button--ghost" disabled={saving || props.busy} onClick={() => void perform(props.onArchive)}>{t("归档整个项目")}</button>
           <button className="button button--danger-ghost" disabled={saving || props.busy || props.locked} onClick={() => void perform(props.onReset)}>{t("仅重置工作树")}</button>
           </details>
         </div>

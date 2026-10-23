@@ -26,6 +26,11 @@ export const projectService = {
     await publishDataChanged("project", id);
   },
 
+  async restore(id: string): Promise<void> {
+    await projectRepository.restore(id);
+    await publishDataChanged("project", id);
+  },
+
   async setProgressMode(id: string, mode: "average" | "weighted"): Promise<void> {
     await projectRepository.setProgressMode(id, mode);
     await publishDataChanged("progress", id);

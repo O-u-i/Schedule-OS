@@ -2,7 +2,10 @@ import { useI18n } from "../../../shared/i18n";
 import type { MonthGrid } from "../../../shared/dates";
 import { addDays, parseLocalDate, toLocalDateKey, todayKey } from "../../../shared/dates";
 import type { ProjectSchedule } from "../domain";
-import type { CSSProperties, KeyboardEvent } from "react";
+import type { CSSProperties, DragEvent as ReactDragEvent, KeyboardEvent } from "react";
+import type { RoutineEvent } from "../../routine/agendaService";
+import { hasAgendaDragType, writeAgendaDrag } from "../../routine/agendaDrag";
+import { referenceClock } from "../../planning/weeklyReferenceDomain";
 
 const WEEKDAY_DATES = [5, 6, 7, 8, 9, 10, 11]; // Monday to Sunday in January 2026.
 
@@ -16,6 +19,12 @@ interface MonthCalendarProps {
   pointerOverDate: string;
   dropPulseDate: string;
   animated: boolean;
+  routineEvents?: RoutineEvent[];
+  onOpenRoutine?: (event: RoutineEvent) => void;
+  agendaDropDate?: string;
+  onAgendaDragOver?: (date: string) => void;
+  onAgendaDragLeave?: (date: string) => void;
+  onAgendaDrop?: (event: ReactDragEvent<HTMLDivElement>, date: string) => void;
 }
 
 export function MonthCalendar({
@@ -27,7 +36,13 @@ export function MonthCalendar({
   dragging,
   pointerOverDate,
   dropPulseDate,
-  animated
+  animated,
+  routineEvents = [],
+  onOpenRoutine,
+  agendaDropDate = "",
+  onAgendaDragOver,
+  onAgendaDragLeave,
+  onAgendaDrop
 }: MonthCalendarProps) {
   const { t, locale } = useI18n();
   const today = todayKey();
@@ -57,6 +72,7 @@ export function MonthCalendar({
       <div className="calendar__grid">
         {range.days.map((date) => {
           const items = byDate.get(date) ?? [];
+          const oneOffs = routineEvents.filter(item => item.status === "scheduled" && item.scheduledDate === date);
           const currentMonth = date.startsWith(range.monthKey);
           const day = parseLocalDate(date).getDate();
           const dateLabel = dateFormat.format(parseLocalDate(date));
@@ -70,10 +86,20 @@ export function MonthCalendar({
                 date === selectedDate ? "is-selected" : "",
                 dragging ? "is-drop-target" : "",
                 date === pointerOverDate ? "is-drag-over" : "",
+                date === agendaDropDate ? "is-agenda-drag-over" : "",
                 date === dropPulseDate ? "is-drop-pulse" : ""
               ].filter(Boolean).join(" ")}
               data-schedule-date={date}
               data-drop-label={t("释放以安排")}
+              onDragOver={(event) => {
+                if (!hasAgendaDragType(event.dataTransfer.types)) return;
+                event.preventDefault(); event.dataTransfer.dropEffect = "move"; onAgendaDragOver?.(date);
+              }}
+              onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onAgendaDragLeave?.(date); }}
+              onDrop={(event) => {
+                if (!hasAgendaDragType(event.dataTransfer.types)) return;
+                event.preventDefault(); onAgendaDrop?.(event, date);
+              }}
               onClick={() => onSelectDate(date)}
             >
               <button
@@ -91,8 +117,9 @@ export function MonthCalendar({
               >
                 <time dateTime={date}>{day}</time>
               </button>
-              {items.length > 0 && <span className="calendar-day__count"><span aria-hidden="true">{items.length}</span><span className="sr-only">{t("{count} 项安排", { count: items.length })}</span></span>}
+              {items.length + oneOffs.length > 0 && <span className="calendar-day__count"><span aria-hidden="true">{items.length + oneOffs.length}</span><span className="sr-only">{t("{count} 项安排", { count: items.length + oneOffs.length })}</span></span>}
               <div className="calendar-day__items">
+                {oneOffs.map(item => <button key={item.id} draggable className="schedule-chip schedule-chip--one-off" onDragStart={event => writeAgendaDrag(event.dataTransfer, item)} onClick={event => { event.stopPropagation(); onOpenRoutine?.(item); }} title={`${item.title} · ${referenceClock(item.startMinute ?? 0)}${item.endMinute == null ? ` · ${t("结束时间待定")}` : `–${referenceClock(item.endMinute)}`}`}><span className="schedule-chip__name">{item.title}</span><strong>{referenceClock(item.startMinute ?? 0)}</strong></button>)}
                 {items.slice(0, 6).map((schedule) => {
                   const checkin = schedule.recurrenceTrackingMode === "checkin";
                   const submitted = schedule.status === "submitted";

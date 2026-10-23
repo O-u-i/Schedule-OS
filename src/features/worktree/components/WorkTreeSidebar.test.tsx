@@ -64,6 +64,16 @@ describe("WorkTreeSidebar folders", () => {
     vi.restoreAllMocks();
     localStorage.clear();
   });
+  it("can narrow the library and restore it without changing folders", async () => {
+    const user = userEvent.setup();
+    const props = renderSidebar();
+    await user.click(screen.getByRole("button", { name: "收窄项目库" }));
+    expect(screen.getByRole("complementary", { name: "工作树项目与文件夹" })).toHaveClass("is-compact");
+    expect(localStorage.getItem("scheduleos.library-compact")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "展开项目库" }));
+    expect(screen.getByRole("complementary", { name: "工作树项目与文件夹" })).not.toHaveClass("is-compact");
+    expect(props.onMoveProject).not.toHaveBeenCalled();
+  });
   it("collapses and expands folder members", async () => {
     localStorage.clear();
     const user = userEvent.setup();
@@ -116,7 +126,8 @@ describe("WorkTreeSidebar folders", () => {
     const user = userEvent.setup();
     const props = renderSidebar();
     await user.click(screen.getByLabelText("文件夹内部项目 的项目操作"));
-    await user.selectOptions(screen.getByRole("combobox", { name: "移动 文件夹内部项目 到文件夹" }), "");
+    await user.click(screen.getByRole("combobox", { name: "移动 文件夹内部项目 到文件夹" }));
+    await user.click(screen.getByRole("option", { name: "未归类" }));
     expect(props.onMoveProject).toHaveBeenCalledWith("p", null);
     expect(screen.getByLabelText("文件夹内部项目 的项目操作")).toHaveFocus();
   });
@@ -124,6 +135,12 @@ describe("WorkTreeSidebar folders", () => {
   it("still shows folder members while their graph is unavailable", () => {
     renderSidebar({ folderGraphs: {} });
     expect(screen.getByText("文件夹内部项目")).toBeInTheDocument();
+  });
+
+  it("does not expose project archiving from the project library", () => {
+    renderSidebar();
+    expect(screen.queryByText("归档说明")).not.toBeInTheDocument();
+    expect(screen.queryByText(/在“编辑项目”中归档/)).not.toBeInTheDocument();
   });
 
   it("does not crash when saving folder preferences is unavailable", () => {

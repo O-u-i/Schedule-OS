@@ -58,6 +58,31 @@ describe("manual editing matches the accepted package whitelist", () => {
     await user.click(screen.getByRole("button", { name: "预览变更" }));
     await waitFor(() => expect(onPreview).toHaveBeenCalledWith("编辑行动", [expect.objectContaining({ data: expect.objectContaining({ node_type: "milestone" }) })]));
   });
+  it("creates folders without scheduling fields", async () => {
+    const user = userEvent.setup(); const onPreview = vi.fn(async () => undefined);
+    render(<PlanEditor target={{ kind: "node", projectId: "p", parentId: null, nodeType: "container" }} snapshot={base} today="2026-10-19" busy={false} onClose={vi.fn()} onPreview={onPreview} />);
+    await user.type(screen.getByLabelText("文件夹名称"), "雅思");
+    expect(screen.queryByLabelText("判断依据")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("计划开始")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("固定开始时间（可留空）")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("预计投入（小时）")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("执行状态")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "预览变更" }));
+    await waitFor(() => expect(onPreview).toHaveBeenCalledWith("新增文件夹", [expect.objectContaining({ entity: "node", data: expect.objectContaining({ title: "雅思", node_type: "container", planned_start: null, estimate_minutes: null }) })]));
+  });
+  it("creates notes with title and content but no execution fields", async () => {
+    const user = userEvent.setup(); const onPreview = vi.fn(async () => undefined);
+    render(<PlanEditor target={{ kind: "node", projectId: "p", parentId: "folder", note: true }} snapshot={base} today="2026-10-19" busy={false} onClose={vi.fn()} onPreview={onPreview} />);
+    await user.type(screen.getByLabelText("笔记标题"), "Proposal papers");
+    await user.type(screen.getByLabelText("笔记内容"), "Three papers to review");
+    expect(screen.queryByLabelText("判断依据")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("计划开始")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("固定开始时间（可留空）")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("预计投入（小时）")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("执行状态")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "预览变更" }));
+    await waitFor(() => expect(onPreview).toHaveBeenCalledWith("新增笔记", [expect.objectContaining({ entity: "node", data: expect.objectContaining({ title: "Proposal papers", description: "Three papers to review", parent_id: "folder", node_type: "task" }) })]));
+  });
   it("preserves unknown weekly capacity and uses the week as operation id, not a forbidden field", async () => {
     const user = userEvent.setup(); const onPreview = vi.fn(async () => undefined);
     render(<PlanEditor target={{ kind: "budget" }} snapshot={base} today="2026-10-19" busy={false} onClose={vi.fn()} onPreview={onPreview} />);

@@ -1,10 +1,11 @@
 import { useI18n } from "../../shared/i18n";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type DragEvent as ReactDragEvent } from "react";
 import { ProjectForm } from "../projects/ProjectForm";
 import { ProjectRail } from "../projects/ProjectRail";
 import { ProjectHistory } from "../projects/ProjectHistory";
 import type { Project } from "../projects/domain";
 import { useProjects } from "../projects/useProjects";
+import { projectService } from "../projects/projectService";
 import { useAnimationsEnabled } from "../settings/useAnimationsEnabled";
 import { MonthCalendar } from "./calendar/MonthCalendar";
 import { CalendarToolbar } from "./calendar/CalendarToolbar";
@@ -19,6 +20,11 @@ import { toErrorMessage } from "../../shared/errors";
 import { useProjectPointerDrag } from "./useProjectPointerDrag";
 import { useProjectFolders } from "../worktree/useProjectFolders";
 import { formatChineseDate } from "../../shared/dates";
+import { RoutineAgendaPanel } from "../routine/RoutineAgendaPanel";
+import { agendaService, type RoutineEvent } from "../routine/agendaService";
+import { readAgendaDrag } from "../routine/agendaDrag";
+import { agendaLink } from "../routine/agendaNavigation";
+import { GlideSelect } from "../../shared/components/GlideSelect";
 import "./calendar.css";
 
 interface EditorState {
@@ -41,6 +47,16 @@ export function SchedulePage() {
   const [actionError, setActionError] = useState("");
   const [dropPulseDate, setDropPulseDate] = useState("");
   const [quickProjectId, setQuickProjectId] = useState("");
+  const [routineEvents, setRoutineEvents] = useState<RoutineEvent[]>([]);
+  const [agendaDropDate, setAgendaDropDate] = useState("");
+
+  const dropAgendaOnCalendar = async (event: ReactDragEvent<HTMLDivElement>, date: string) => {
+    const item = readAgendaDrag(event.dataTransfer);
+    if (!item) return;
+    event.preventDefault(); setAgendaDropDate(""); setActionError("");
+    try { await agendaService.placeOnCalendarDate(item, date); }
+    catch (cause) { setActionError(toErrorMessage(cause)); }
+  };
 
   const selectedSchedules = useMemo(
     () => workspace.byDate.get(workspace.selectedDate) ?? [],
@@ -80,6 +96,17 @@ export function SchedulePage() {
     try {
       await scheduleService.resetProjectProgress(project.id);
       await Promise.all([workspace.reload(), projectsState.reload()]);
+    } catch (cause) {
+      setActionError(toErrorMessage(cause));
+    }
+  };
+
+  const archiveProject = async (project: Project) => {
+    if (!window.confirm(t("归档项目“{name}”？安排与历史记录会保留。", { name: project.name }))) return;
+    setActionError("");
+    try {
+      await projectService.archive(project.id);
+      await Promise.all([workspace.reload(), projectsState.reload(), foldersState.reload()]);
     } catch (cause) {
       setActionError(toErrorMessage(cause));
     }
@@ -131,6 +158,7 @@ export function SchedulePage() {
           onArrange={setArrangingProject}
           onHistory={setHistoryProject}
           onResetProgress={(project) => void resetProjectProgress(project)}
+          onArchive={(project) => void archiveProject(project)}
           onPointerDragStart={startDrag}
         />
         <div className="calendar-workspace" aria-busy={workspace.loading}>
@@ -150,13 +178,19 @@ export function SchedulePage() {
             pointerOverDate={dragState.overDate}
             dropPulseDate={dropPulseDate}
             animated={animationsEnabled}
+            routineEvents={routineEvents}
+            onOpenRoutine={(item) => { if (item.scheduledDate) window.location.hash = agendaLink("weekly", item.scheduledDate, item.id); }}
+            agendaDropDate={agendaDropDate}
+            onAgendaDragOver={setAgendaDropDate}
+            onAgendaDragLeave={(date) => setAgendaDropDate(current => current === date ? "" : current)}
+            onAgendaDrop={dropAgendaOnCalendar}
           />
           <div className="calendar-quick-arrange">
             <div><strong>{t("安排到选中日期")}</strong><span>{formatChineseDate(workspace.selectedDate, true, locale)}</span></div>
-            <label><span className="sr-only">{t("选择要安排的项目")}</span><select value={quickProjectId} onChange={(event) => setQuickProjectId(event.target.value)} disabled={projectsState.loading || projectsState.projects.length === 0}>
+            <label><span className="sr-only">{t("选择要安排的项目")}</span><GlideSelect ariaLabel={t("选择要安排的项目")} value={quickProjectId} onChange={(event) => setQuickProjectId(event.target.value)} disabled={projectsState.loading || projectsState.projects.length === 0}>
               <option value="">{t("选择项目")}</option>
               {projectsState.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-            </select></label>
+            </GlideSelect></label>
             <button className="button button--primary" disabled={!projectsState.projects.some((project) => project.id === quickProjectId)} onClick={() => {
               const project = projectsState.projects.find((item) => item.id === quickProjectId);
               if (project) void openForProjectDate(project, workspace.selectedDate);
@@ -169,6 +203,9 @@ export function SchedulePage() {
             onOpen={(schedule) => void openSchedule(schedule)}
           />
         </div>
+        <aside className="calendar-agenda-dock" id="calendar-routine-agenda" aria-label={t("临时日程与作息打卡")}>
+          <RoutineAgendaPanel startDate={workspace.range.start} endDate={workspace.range.end} selectedDate={workspace.selectedDate} scope="day" onEventsChange={setRoutineEvents} showScheduledEvents={false} />
+        </aside>
       </div>
 
       {editingProject && (

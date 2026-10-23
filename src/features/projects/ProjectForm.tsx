@@ -11,6 +11,7 @@ import {
   type ProjectStatus
 } from "./domain";
 import { projectService } from "./projectService";
+import { GlideSelect } from "../../shared/components/GlideSelect";
 
 interface ProjectFormProps {
   project?: Project;
@@ -58,21 +59,6 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
     }
   };
 
-  const archive = async () => {
-    if (!project || !window.confirm(t("归档后项目和安排将从工作区隐藏。确定继续吗？"))) return;
-    setSaving(true);
-    setError("");
-    try {
-      await projectService.archive(project.id);
-      await onSaved();
-      onClose();
-    } catch (cause) {
-      setError(toErrorMessage(cause));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
     <Modal title={project ? t("编辑项目") : t("创建项目")} onClose={onClose}>
       <form className="form" onSubmit={submit}>
@@ -97,7 +83,8 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
         <div className="form__grid">
           <label className="field">
             <span>{t("项目类型")}</span>
-            <select
+            <GlideSelect
+              ariaLabel={t("项目类型")}
               value={draft.projectType}
               disabled={project?.recurrenceTrackingMode === "checkin"}
               onChange={(event) => {
@@ -120,12 +107,13 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
             >
               <option value="long_term">{t("长期项目")}</option>
               <option value="recurring">{t("周期项目 / 课程表")}</option>
-            </select>
+            </GlideSelect>
             {project?.recurrenceTrackingMode === "checkin" && <small>{t("打卡项目必须保持为周期项目。")}</small>}
           </label>
           <label className="field">
             <span>{t("状态")}</span>
-            <select
+            <GlideSelect
+              ariaLabel={t("状态")}
               value={draft.status}
               onChange={(event) =>
                 setDraft({ ...draft, status: event.target.value as ProjectStatus })
@@ -134,7 +122,7 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
               {Object.entries(STATUS_LABELS).map(([value, label]) => (
                 <option key={value} value={value}>{t(label)}</option>
               ))}
-            </select>
+            </GlideSelect>
           </label>
         </div>
         {draft.projectType === "recurring" && (
@@ -171,7 +159,8 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
             </fieldset>
             <label className="field">
               <span>{t("周期方式")}</span>
-              <select
+              <GlideSelect
+                ariaLabel={t("周期方式")}
                 value={draft.recurrenceKind ?? "weekly"}
                 onChange={(event) => setDraft({
                   ...draft,
@@ -182,7 +171,7 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
                 <option value="weekly">{t("每周星期 X")}</option>
                 <option value="monthly">{t("每月 X 日")}</option>
                 <option value="interval">{t("每隔 X 天")}</option>
-              </select>
+              </GlideSelect>
             </label>
             <label className="field">
               <span>
@@ -266,19 +255,11 @@ export function ProjectForm({ project, onClose, onSaved }: ProjectFormProps) {
           </div>
         </fieldset>
         {error && <div className="form-error" role="alert">{t(error)}</div>}
-        <footer className="form__actions form__actions--spread">
-          <div>
-            {project && (
-              <button type="button" className="button button--danger-ghost" disabled={saving} onClick={() => void archive()}>
-                {t("归档项目")}</button>
-            )}
-          </div>
-          <div className="button-row">
-            <button type="button" className="button button--ghost" onClick={onClose}>{t("取消")}</button>
-            <button type="submit" className="button button--primary" disabled={saving}>
-              {saving ? t("正在保存…") : t("保存项目")}
-            </button>
-          </div>
+        <footer className="form__actions">
+          <button type="button" className="button button--ghost" onClick={onClose}>{t("取消")}</button>
+          <button type="submit" className="button button--primary" disabled={saving}>
+            {saving ? t("正在保存…") : t("保存项目")}
+          </button>
         </footer>
       </form>
     </Modal>

@@ -1,0 +1,7 @@
+.spring-check { display:inline-flex; align-items:center; gap:9px; min-height:36px; padding:4px 0; border:0; background:transparent; color:var(--plan-ink); text-align:left; cursor:pointer; }
+.spring-check__box { display:grid; place-items:center; width:22px; height:22px; border:1.5px solid var(--plan-line); border-radius:7px; color:#fff; background:transparent; font-size:14px; transition:background .18s cubic-bezier(.23,1,.32,1),transform .18s ease,border-color .18s ease; }
+.spring-check:hover .spring-check__box { border-color:var(--plan-blue); }
+.spring-check.is-checked .spring-check__box { border-color:var(--plan-green); background:var(--plan-green); transform:scale(1.05); }
+.spring-check.is-checked .spring-check__label { color:var(--plan-muted); text-decoration:line-through; text-decoration-thickness:1px; }
+.spring-check:disabled { cursor:default; opacity:1; }
+@media (prefers-reduced-motion:reduce) { .spring-check__box { transition:none; } }

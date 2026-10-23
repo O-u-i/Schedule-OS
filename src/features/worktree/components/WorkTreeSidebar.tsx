@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState, type CSSProperties } from "react";
 import { useI18n } from "../../../shared/i18n";
+import { GlideSelect } from "../../../shared/components/GlideSelect";
 import type { Project } from "../../projects/domain";
 import type { FolderTreeGraph, ProjectFolderCatalog } from "../types";
 import { useFolderProjectPointerDrag } from "../useFolderProjectPointerDrag";
@@ -45,6 +46,14 @@ export function WorkTreeSidebar({
   const { t } = useI18n();
   const searchId = useId();
   const [query, setQuery] = useState("");
+  const [compact, setCompact] = useState(() => {
+    try { return localStorage.getItem("scheduleos.library-compact") === "true"; } catch { return false; }
+  });
+  const toggleCompact = () => {
+    const next = !compact;
+    setCompact(next);
+    try { localStorage.setItem("scheduleos.library-compact", String(next)); } catch { /* The library can still be resized for this window. */ }
+  };
   const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<string>>(
     () => {
       try {
@@ -110,7 +119,7 @@ export function WorkTreeSidebar({
         <summary aria-label={t("{name} 的项目操作", { name: project.name })} title={t("项目操作")}><WorkspaceIcon name="more" /></summary>
         <label className="worktree-project-actions__field">
           <span>{t("移动到文件夹")}</span>
-          <select
+          <GlideSelect
             aria-label={t("移动 {name} 到文件夹", { name: project.name })}
             value={folders.projectFolderIds[project.id] ?? ""}
             disabled={loading}
@@ -125,14 +134,16 @@ export function WorkTreeSidebar({
           >
             <option value="">{t("未归类")}</option>
             {folders.folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
-          </select>
+          </GlideSelect>
         </label>
       </details>
     </div>
   );
 
   return (
-    <aside className="worktree-sidebar" aria-label={t("工作树项目与文件夹")}>
+    <aside className={`worktree-sidebar${compact ? " is-compact" : ""}`} aria-label={t("工作树项目与文件夹")}>
+      <button className="workspace-icon-button worktree-sidebar__toggle" onClick={toggleCompact} aria-label={t(compact ? "展开项目库" : "收窄项目库")} title={t(compact ? "展开项目库" : "收窄项目库")} aria-expanded={!compact}><WorkspaceIcon name="panel" /></button>
+      <div className="worktree-sidebar__content" hidden={compact}>
       <div className="worktree-sidebar__sticky-header">
         <div className="worktree-sidebar__title">
           <div>
@@ -221,7 +232,7 @@ export function WorkTreeSidebar({
           }`}
           data-folder-drop-id="__unclassified__"
         >
-          <h3>{t("未归类项目")}</h3>
+          <h3>{t("未放入文件夹")}</h3>
           {!loading && unclassified.length === 0 && <span>{t("拖动到这里，或在项目操作中移出文件夹")}</span>}
           {unclassified.map((project) => projectLink(project, "unclassified"))}
         </div>}
@@ -231,10 +242,7 @@ export function WorkTreeSidebar({
           </button>
         )}
       </section>
-      <details className="worktree-archive-note">
-        <summary><WorkspaceIcon name="archive" />{t("归档说明")}</summary>
-        <p className="rail-hint">{t("在“编辑项目”中归档可隐藏项目并保留历史。归档不会删除项目、安排或文件夹归属。")}</p>
-      </details>
+      </div>
       {dragState.active && dragState.project && (
         <div
           className="folder-project-drag-preview"

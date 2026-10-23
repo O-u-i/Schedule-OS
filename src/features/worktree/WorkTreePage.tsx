@@ -474,15 +474,6 @@ export function WorkTreePage() {
           onSchedule={(date) => persist(() => workTreeService.scheduleNode(project.id, selectedNode!.id, date, project.currentProgress).then(() => undefined), true)}
           onProgressMode={(mode) => persist(() => projectService.setProgressMode(project.id, mode), true)}
           onEditProject={() => setEditingProject(true)}
-          onArchive={async () => {
-            if (!window.confirm(t("归档后项目会从安排和工作树列表隐藏。确定继续吗？"))) return;
-            await projectService.archive(project.id);
-            if (!isCurrentRoute(currentVersion)) return;
-            setProject(null);
-            setGraph(null);
-            await projectsState.reload();
-            if (isCurrentRoute(currentVersion)) navigate("/", { replace: true });
-          }}
           onReset={async () => {
             if (!window.confirm(t("仅清空该工作树的节点、连线与节点安排关联？项目本身会保留。"))) return;
             if (!locked) await persist(() => workTreeService.reset(graph!.tree.id), true);

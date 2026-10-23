@@ -61,6 +61,14 @@ fn state(db: &Connection) -> Result<(String, i64, i64), String> {
     )
     .map_err(err)
 }
+fn package_applied(db: &Connection, package_id: &str) -> Result<bool, String> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM planning_receipts WHERE package_id=?1)",
+        [package_id],
+        |row| row.get(0),
+    )
+    .map_err(err)
+}
 fn open_db(path: &Path, readonly: bool) -> Result<Connection, String> {
     let flags = if readonly {
         OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -72,6 +80,28 @@ fn open_db(path: &Path, readonly: bool) -> Result<Connection, String> {
         .map_err(err)?;
     db.execute_batch("PRAGMA foreign_keys=ON;").map_err(err)?;
     Ok(db)
+}
+
+fn legacy_import_metadata(raw: &str) -> Option<Map<String, Value>> {
+    let fields = raw.strip_prefix('{')?.strip_suffix('}')?.split(',').collect::<Vec<_>>();
+    if fields.len() != 3 { return None; }
+    let source = fields[0].strip_prefix("source:")?;
+    let conversation = fields[1].strip_prefix("conversationId:")?;
+    let sequence = fields[2].strip_prefix("sequence:")?.parse::<u64>().ok()?;
+    let uuid = conversation.as_bytes();
+    if source.is_empty()
+        || source.chars().any(|c| c.is_control() || matches!(c, ',' | '{' | '}' ))
+        || uuid.len() != 36
+        || !uuid.iter().enumerate().all(|(i, byte)| {
+            if [8, 13, 18, 23].contains(&i) { *byte == b'-' } else { byte.is_ascii_hexdigit() }
+        })
+    { return None; }
+    let mut metadata = Map::new();
+    metadata.insert("source".into(), json!(source));
+    metadata.insert("conversationId".into(), json!(conversation));
+    metadata.insert("sequence".into(), json!(sequence));
+    metadata.insert("legacy_raw".into(), json!(raw));
+    Some(metadata)
 }
 pub fn backup_before_migration(app: &AppHandle) -> Result<(), String> {
     let config = app.path().app_config_dir().map_err(err)?;
@@ -136,6 +166,7 @@ fn node_metadata(data: &Map<String, Value>) -> Result<Map<String, Value>, String
     serde_json::from_str::<Value>(raw)
         .ok()
         .and_then(|value| value.as_object().cloned())
+        .or_else(|| legacy_import_metadata(raw))
         .ok_or_else(|| "行动元数据损坏；已保留原数据，无法读取或修改固定开始时间。".into())
 }
 fn validate_appointment_minute(value: &Value) -> Result<(), String> {
@@ -174,10 +205,11 @@ fn snapshot(db: &Connection, exchange: &Path) -> Result<Value, String> {
 }
 fn snapshot_rows(db: &Connection, exchange: &Path) -> Result<Value, String> {
     let (master, revision, exported) = state(db)?;
+    let snapshot_stale = !feedback_snapshot_is_current(db, exchange, &master, revision, exported);
     let nodes = rows(db,"SELECT n.*,t.project_id,(SELECT s.scheduled_date FROM project_schedules s WHERE s.work_node_id=n.id AND s.status!='cancelled' ORDER BY s.scheduled_date LIMIT 1) AS scheduled_date FROM work_nodes n JOIN work_trees t ON t.id=n.tree_id ORDER BY n.created_at,n.id",&[])?
         .into_iter().map(|node| plan_row(node, "node")).collect::<Result<Vec<_>, _>>()?;
     Ok(
-        json!({"protocol_version":1,"master_id":master,"revision":revision,"exported_at":now(db)?,"exchange_directory":exchange.to_string_lossy(),"snapshot_stale":revision!=exported,
+        json!({"protocol_version":1,"master_id":master,"revision":revision,"exported_at":now(db)?,"exchange_directory":exchange.to_string_lossy(),"snapshot_stale":snapshot_stale,
  "goals":rows(db,"SELECT * FROM planning_goals ORDER BY created_at,id",&[])?,
  "projects":rows(db,"SELECT * FROM projects ORDER BY created_at,id",&[])?,
  "nodes":nodes,
@@ -902,6 +934,75 @@ fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
         metadata.file_type().is_symlink()
     }
 }
+
+fn feedback_snapshot_is_current(
+    db: &Connection,
+    exchange: &Path,
+    master_id: &str,
+    revision: i64,
+    exported_revision: i64,
+) -> bool {
+    if revision != exported_revision {
+        return false;
+    }
+    let target = exchange.join("snapshot.json");
+    let Ok(before) = fs::symlink_metadata(&target) else {
+        return false;
+    };
+    if !before.is_file() || is_link_or_reparse(&before) || before.len() > MAX_BYTES {
+        return false;
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1).custom_flags(0x00200000);
+    }
+    let Ok(mut file) = options.open(&target) else {
+        return false;
+    };
+    let Ok(opened) = file.metadata() else {
+        return false;
+    };
+    if !opened.is_file() || is_link_or_reparse(&opened) || opened.len() > MAX_BYTES {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    if Read::by_ref(&mut file)
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() as u64 > MAX_BYTES
+    {
+        return false;
+    }
+    let Ok(after) = fs::symlink_metadata(&target) else {
+        return false;
+    };
+    if !after.is_file()
+        || is_link_or_reparse(&after)
+        || before.len() != after.len()
+        || before.modified().ok() != after.modified().ok()
+    {
+        return false;
+    }
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    let expected_exchange = exchange.to_string_lossy();
+    value.get("protocol_version").and_then(Value::as_i64) == Some(1)
+        && value.get("master_id").and_then(Value::as_str) == Some(master_id)
+        && value.get("revision").and_then(Value::as_i64) == Some(revision)
+        && value.get("snapshot_stale").and_then(Value::as_bool) == Some(false)
+        && value.get("exported_at").and_then(Value::as_str).is_some()
+        && value.get("exchange_directory").and_then(Value::as_str) == Some(expected_exchange.as_ref())
+        && ["goals", "projects", "nodes", "commitments", "budgets", "constraints", "evidence"]
+            .iter()
+            .all(|key| value.get(*key).is_some_and(Value::is_array))
+        && state(db).is_ok_and(|(_, current, exported)| current == revision && exported == revision)
+}
+
 fn validate_directory_path(path: &Path) -> Result<(), String> {
     let spelling = path.to_string_lossy();
     if !path.is_absolute()
@@ -1091,7 +1192,7 @@ pub fn handle_plan_request(
     let config = app.path().app_config_dir().map_err(err)?;
     let path = config.join(super::DATABASE_FILE);
     let mut db = open_db(&path, action == "read_workspace")?;
-    let exchange = exchange_directory(&db, &config, action != "read_workspace")?;
+    let exchange = exchange_directory(&db, &config, false)?;
     match action {
         "read_workspace" => snapshot(&db, &exchange),
         "configure_exchange" => {
@@ -1115,19 +1216,24 @@ pub fn handle_plan_request(
         }
         "list_packages" => {
             let mut packages = Vec::new();
-            for entry in fs::read_dir(&exchange).map_err(err)?.take(1000) {
-                let entry = entry.map_err(err)?;
-                let name = entry.file_name().to_string_lossy().to_string();
-                if !name.ends_with(".plan.json") {
-                    continue;
-                }
-                let parsed = package_path(&exchange, &name).and_then(|p| read_package_file(&p));
-                match parsed{Ok((p,_))=>packages.push(json!({"name":name,"valid":true,"error":null,"package_id":p.package_id,"summary":p.summary})),Err(e)=>packages.push(json!({"name":name,"valid":false,"error":e,"package_id":null,"summary":null}))}
+            match fs::read_dir(&exchange) {
+                Ok(entries) => for entry in entries.take(1000) {
+                    let entry = entry.map_err(err)?;
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if !name.ends_with(".plan.json") {
+                        continue;
+                    }
+                    let parsed = package_path(&exchange, &name).and_then(|p| read_package_file(&p));
+                    match parsed{Ok((p,_))=>packages.push(json!({"name":name,"valid":true,"error":null,"package_id":p.package_id,"summary":p.summary,"already_applied":package_applied(&db,&p.package_id)?})),Err(e)=>packages.push(json!({"name":name,"valid":false,"error":e,"package_id":null,"summary":null,"already_applied":false}))}
+                },
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+                Err(error) => return Err(err(error)),
             }
             packages.sort_by_key(|p| p["name"].as_str().unwrap_or("").to_owned());
-            let (_, rev, exported) = state(&db)?;
+            let (master, rev, exported) = state(&db)?;
+            let snapshot_stale = !feedback_snapshot_is_current(&db, &exchange, &master, rev, exported);
             Ok(
-                json!({"exchange_directory":exchange.to_string_lossy(),"packages":packages,"snapshot_stale":rev!=exported}),
+                json!({"exchange_directory":exchange.to_string_lossy(),"packages":packages,"snapshot_stale":snapshot_stale}),
             )
         }
         "preview_package" => {
@@ -1180,9 +1286,10 @@ pub fn handle_plan_request(
             )?;
             let exported = write_snapshot(&db, &exchange);
             let export_error = exported.err();
-            let (_, rev, last) = state(&db)?;
+            let (master, rev, last) = state(&db)?;
+            let snapshot_stale = !feedback_snapshot_is_current(&db, &exchange, &master, rev, last);
             Ok(
-                json!({"package_id":prepared.package.package_id,"already_applied":replay,"revision":revision,"snapshot_stale":rev!=last,"export_error":export_error}),
+                json!({"package_id":prepared.package.package_id,"already_applied":replay,"revision":revision,"snapshot_stale":snapshot_stale,"export_error":export_error}),
             )
         }
         "export_snapshot" => write_snapshot(&db, &exchange),

@@ -46,9 +46,11 @@ export function nodeInWindow(node: PlanNode, window: DateWindow): boolean {
 
 /** Undated backlog is not a promise to do everything this week. */
 export function partitionFocusNodes(nodes: PlanNode[], today: string, window: DateWindow) {
-  const active = nodes.filter(node => node.node_type !== "container" && node.status !== "completed" && node.status !== "skipped");
-  const unscheduled = active.filter(node => !node.planned_start && !node.planned_end && !node.scheduled_date && !node.deadline);
-  const dated = active.filter(node => !unscheduled.includes(node) && nodeInWindow(node, window));
+  const visible = nodes.filter(node => node.node_type !== "container" && node.status !== "skipped");
+  const isUndated = (node: PlanNode) => !node.planned_start && !node.planned_end && !node.scheduled_date && !node.deadline;
+  const active = visible.filter(node => node.status !== "completed");
+  const unscheduled = active.filter(isUndated);
+  const dated = visible.filter(node => !isUndated(node) && nodeInWindow(node, window));
   const current = dated.filter(node => {
     // A fixed appointment belongs to its explicit start, not a stale legacy schedule.
     if (node.appointment_start_minute != null && validAppointment(node)) return node.planned_start === today;

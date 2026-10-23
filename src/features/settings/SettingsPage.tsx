@@ -5,6 +5,9 @@ import { backupService } from "../../infrastructure/platform/backupService";
 import { windowService } from "../../infrastructure/platform/windowService";
 import { toErrorMessage } from "../../shared/errors";
 import { settingsService } from "./settingsService";
+import { PlanDataSettings } from "../planning/PlanDataSettings";
+import { GlideSelect } from "../../shared/components/GlideSelect";
+import { ArchivedProjectsPanel } from "./ArchivedProjectsPanel";
 
 export function SettingsPage() {
   const { t, locale, setLocale } = useI18n();
@@ -82,14 +85,14 @@ export function SettingsPage() {
       {error && <div className="state-card state-card--error" role="alert">{t(error)}</div>}
       {message && <div className="state-card state-card--success">{t(message)}</div>}
 
-      <section className="settings-card"><div><h2>{t("界面语言")}</h2><p>{t("中文优先，可随时切换；不会修改你的项目内容。")}</p></div><select aria-label={t("界面语言")} value={locale} onChange={(event) => setLocale(event.target.value === "en" ? "en" : "zh-CN")}><option value="zh-CN">{t("简体中文")}</option><option value="en">{t("英语")}</option></select></section>
+      <section className="settings-card"><div><h2>{t("界面语言")}</h2><p>{t("中文优先，可随时切换；不会修改你的项目内容。")}</p></div><GlideSelect className="settings-locale-select" ariaLabel={t("界面语言")} value={locale} onChange={(event) => setLocale(event.target.value === "en" ? "en" : "zh-CN")}><option value="zh-CN">{t("简体中文")}</option><option value="en">{t("英语")}</option></GlideSelect></section>
 
       <section className="settings-card">
         <div>
           <h2>{t("桌面缩略窗")}</h2>
           <p>{t("显示今日安排并快速填写实际进度。关闭主窗口后仍可从托盘重新打开。")}</p>
         </div>
-        <button className="button button--primary" onClick={() => void windowService.showWidget()}>
+        <button className="button button--primary" disabled={Boolean(busy)} onClick={() => void run("widget", () => windowService.showWidget(), "桌面缩略窗已打开。") }>
           {t("打开缩略窗")}</button>
       </section>
 
@@ -102,7 +105,7 @@ export function SettingsPage() {
           role="switch"
           aria-checked={Boolean(autostart)}
           className={`switch ${autostart ? "is-on" : ""}`}
-          disabled={autostart === null || busy === "autostart"}
+          disabled={autostart === null || Boolean(busy)}
           onClick={() => {
             if (autostart === null) return;
             const next = !autostart;
@@ -126,7 +129,7 @@ export function SettingsPage() {
           role="switch"
           aria-checked={Boolean(animations)}
           className={`switch ${animations ? "is-on" : ""}`}
-          disabled={animations === null || busy === "animations"}
+          disabled={animations === null || Boolean(busy)}
           onClick={() => {
             if (animations === null) return;
             const next = !animations;
@@ -159,6 +162,10 @@ export function SettingsPage() {
           </button>
         </div>
       </section>
+
+      <PlanDataSettings />
+
+      <ArchivedProjectsPanel disabled={Boolean(busy)} />
 
       <section className="settings-note">
         <strong>{t("本地优先")}</strong>

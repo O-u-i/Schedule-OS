@@ -4,6 +4,7 @@ import type { Project } from "../../projects/domain";
 import { Modal } from "../../../shared/components/Modal";
 import { formatChineseDate, todayKey } from "../../../shared/dates";
 import { toErrorMessage } from "../../../shared/errors";
+import { GlideSelect } from "../../../shared/components/GlideSelect";
 import type { CheckInResult, ProjectSchedule, ScheduleDraft, ScheduleNodeOption } from "../domain";
 import { scheduleService } from "../scheduleService";
 import type { WorkNodeStatus } from "../../worktree/types";
@@ -312,7 +313,7 @@ export function ScheduleEditor({
                 <label key={node.id} className="node-status-row">
                   <span>{node.title}</span>
                   <small>{targetNodeIds.includes(node.id) ? t("今日目标") : t("非今日目标")}</small>
-                  <select
+                  <GlideSelect ariaLabel={t("{name}的实际状态", { name: node.title })}
                     value={actualNodeStatuses[node.id] ?? node.status}
                     onChange={(event) => setActualNodeStatuses({
                       ...actualNodeStatuses,
@@ -325,7 +326,7 @@ export function ScheduleEditor({
                     <option value="completed">{t("已完成")}</option>
                     <option value="blocked">{t("阻塞")}</option>
                     <option value="skipped">{t("已跳过")}</option>
-                  </select>
+                  </GlideSelect>
                 </label>
               ))}
             </fieldset>

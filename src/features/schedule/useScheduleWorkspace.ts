@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { subscribeDataChanged } from "../../infrastructure/events/dataChangeBus";
-import { monthGrid, shiftMonth, todayKey, toLocalDateKey } from "../../shared/dates";
+import { monthGrid, parseLocalDate, shiftMonth, todayKey, toLocalDateKey } from "../../shared/dates";
+import { agendaLocation } from "../routine/agendaNavigation";
 import { toErrorMessage } from "../../shared/errors";
 import { useI18n } from "../../shared/i18n";
 import type { ProjectSchedule } from "./domain";
@@ -25,7 +26,7 @@ function selectedInMonth(value: string, year: number, month: number) {
 
 export function useScheduleWorkspace() {
   const { locale } = useI18n();
-  const [navigation, setNavigation] = useState(() => ({ anchor: new Date(), selectedDate: todayKey() }));
+  const [navigation, setNavigation] = useState(() => { const initial = agendaLocation(); return { anchor: parseLocalDate(initial.date), selectedDate: initial.date }; });
   const { anchor, selectedDate } = navigation;
   const range = useMemo(() => monthGrid(anchor, locale), [anchor, locale]);
   const rangeKey = `${range.start}/${range.end}`;
@@ -40,7 +41,7 @@ export function useScheduleWorkspace() {
     if (!alive.current || activeRange.current !== rangeKey) return;
     const request = ++requestId.current;
     const current = () => alive.current && request === requestId.current && activeRange.current === rangeKey;
-    if (activeRange.current === rangeKey) setResult((previous) => ({ ...previous, loading: true, error: "" }));
+    if (activeRange.current === rangeKey) setResult((previous) => ({ ...previous, loading: previous.key !== rangeKey, error: "" }));
     try {
       const schedules = await scheduleService.listRange(range.start, range.end);
       if (current()) setResult({ key: rangeKey, schedules, loading: false, error: "" });

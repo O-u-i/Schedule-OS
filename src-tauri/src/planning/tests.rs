@@ -1,5 +1,43 @@
 use super::*;
 #[test]
+fn legacy_flat_import_metadata_remains_readable_and_editable_without_losing_source() {
+    let mut db = database();
+    let (p, c) = package(&db, json!([project_op(), node_op("legacy-import", "task")]));
+    apply_prepared(&mut db, &p, &c, true).unwrap();
+    let raw = "{source:Synthetic import,conversationId:01234567-89ab-cdef-0123-456789abcdef,sequence:7}";
+    db.execute("UPDATE work_nodes SET metadata=?1 WHERE id='legacy-import'", [raw]).unwrap();
+    let before = state(&db).unwrap();
+    let saved = snapshot(&db, Path::new("synthetic-exchange")).unwrap();
+    assert!(saved["nodes"][0].get("metadata_warning").is_none());
+    assert_eq!(saved["nodes"][0]["metadata"], raw);
+    assert_eq!(state(&db).unwrap(), before);
+    let (mut p, _) = package(&db, json!([{"entity":"node","action":"upsert","id":"legacy-import","data":{"planned_start":"2026-10-22","appointment_start_minute":1200}}]));
+    p.package_id = "synthetic-legacy-time".into();
+    let c = serde_json::to_string(&p).unwrap();
+    assert!(simulate_preview(&mut db, &p, &c, Path::new("synthetic-exchange")).is_ok());
+    apply_prepared(&mut db, &p, &c, true).unwrap();
+    let saved = snapshot(&db, Path::new("synthetic-exchange")).unwrap();
+    let metadata: Value = serde_json::from_str(saved["nodes"][0]["metadata"].as_str().unwrap()).unwrap();
+    assert_eq!(metadata["source"], "Synthetic import");
+    assert_eq!(metadata["sequence"], 7);
+    assert_eq!(metadata["legacy_raw"], raw);
+    assert_eq!(metadata[APPOINTMENT_START], 1200);
+}
+
+#[test]
+fn legacy_import_metadata_does_not_guess_ambiguous_or_unknown_extensions() {
+    for raw in [
+        "{source:x,conversationId:not-a-uuid,sequence:1}",
+        "{source:x,conversationId:01234567-89ab-cdef-0123-456789abcdef,sequence:1,appointment_start_minute:540}",
+        "{source:x,conversationId:01234567-89ab-cdef-0123-456789abcdef,sequence:-1}",
+        "{source:x,conversationId:01234567-89ab-cdef-0123-456789abcdef,sequence:1.5}",
+    ] {
+        let data = json!({"metadata":raw});
+        assert!(node_metadata(data.as_object().unwrap()).is_err(), "{raw}");
+    }
+}
+
+#[test]
 fn repeated_recurring_generation_preserves_revision_but_new_occurrences_still_count() {
     let db = database();
     db.execute("INSERT INTO projects(id,name,description,project_type,recurrence_kind,recurrence_value,recurrence_start_date,recurrence_tracking_mode,created_at,updated_at) VALUES('repeat','Synthetic repeat','','recurring','interval',1,'2000-01-01','checkin','2000-01-01','2000-01-01')", []).unwrap();
@@ -407,6 +445,16 @@ fn preview_candidate_exact_replay_has_no_duplicate_simulated_snapshot() {
     assert_eq!(rows(&db, "SELECT * FROM projects", &[]).unwrap().len(), 1);
     assert_eq!(rows(&db, "SELECT * FROM work_nodes", &[]).unwrap().len(), 1);
 }
+
+#[test]
+fn package_catalog_can_distinguish_applied_receipts_from_candidates() {
+    let mut db = database();
+    let (package, canonical) = package(&db, json!([project_op()]));
+    assert!(!package_applied(&db, &package.package_id).unwrap());
+    apply_prepared(&mut db, &package, &canonical, true).unwrap();
+    assert!(package_applied(&db, &package.package_id).unwrap());
+}
+
 fn database() -> Connection {
     let db = Connection::open_in_memory().unwrap();
     for sql in [
@@ -686,6 +734,66 @@ fn snapshot_export_replaces_atomically_and_failure_keeps_committed_data() {
     fs::remove_file(bad).unwrap();
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn feedback_snapshot_status_detects_missing_and_invalid_files_without_writing() {
+    let db = database();
+    let unique: String = db
+        .query_row("SELECT lower(hex(randomblob(12)))", [], |r| r.get(0))
+        .unwrap();
+    let root = std::env::temp_dir().join(format!("scheduleos-snapshot-health-{unique}"));
+    let missing_directory = root.join("not-created");
+    let initial_revision = state(&db).unwrap().1;
+
+    let missing_directory_snapshot = snapshot(&db, &missing_directory).unwrap();
+    assert_eq!(missing_directory_snapshot["snapshot_stale"], true);
+    assert!(!missing_directory.exists(), "workspace reads must not create the configured directory");
+    db.execute(
+        "UPDATE planning_state SET exchange_directory=?1",
+        [missing_directory.to_string_lossy().as_ref()],
+    )
+    .unwrap();
+    assert_eq!(exchange_directory(&db, &root, false).unwrap(), missing_directory);
+    assert!(!missing_directory.exists(), "resolving a missing configured directory must not create it");
+    assert_eq!(state(&db).unwrap().1, initial_revision);
+
+    fs::create_dir(&root).unwrap();
+    let canonical_root = root.canonicalize().unwrap();
+    let missing_file_snapshot = snapshot(&db, &canonical_root).unwrap();
+    assert_eq!(missing_file_snapshot["snapshot_stale"], true);
+
+    fs::write(root.join("snapshot.json"), b"{broken json").unwrap();
+    let invalid_file_snapshot = snapshot(&db, &canonical_root).unwrap();
+    assert_eq!(invalid_file_snapshot["snapshot_stale"], true);
+
+    write_snapshot(&db, &root).unwrap();
+    let current_snapshot = snapshot(&db, &canonical_root).unwrap();
+    assert_eq!(current_snapshot["snapshot_stale"], false);
+    let exported_state = state(&db).unwrap();
+
+    fs::write(
+        root.join("snapshot.json"),
+        br#"{"protocol_version":1,"master_id":"wrong","revision":0,"snapshot_stale":false,"goals":[],"projects":[],"nodes":[],"commitments":[],"budgets":[],"constraints":[],"evidence":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(snapshot(&db, &canonical_root).unwrap()["snapshot_stale"], true);
+
+    fs::write(
+        root.join("snapshot.json"),
+        br#"{"protocol_version":1,"master_id":"synthetic","revision":0,"snapshot_stale":false}"#,
+    )
+    .unwrap();
+    assert_eq!(snapshot(&db, &canonical_root).unwrap()["snapshot_stale"], true);
+
+    fs::write(root.join("snapshot.json"), b"{broken json").unwrap();
+    let replaced_with_invalid_snapshot = snapshot(&db, &canonical_root).unwrap();
+    assert_eq!(replaced_with_invalid_snapshot["snapshot_stale"], true);
+    assert_eq!(state(&db).unwrap(), exported_state, "status reads must not alter planning revisions");
+
+    fs::remove_file(root.join("snapshot.json")).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
 #[test]
 fn pre_migration_backup_includes_wal_and_never_overwrites() {
     let db = database();

@@ -1,5 +1,6 @@
 import { useId, useMemo, useState, type CSSProperties } from "react";
 import { useI18n } from "../../../shared/i18n";
+import { GlideSelect } from "../../../shared/components/GlideSelect";
 import type { Project } from "../../projects/domain";
 import type { ProjectFolderCatalog } from "../types";
 import { WorkspaceIcon } from "./WorkspaceIcon";
@@ -30,7 +31,7 @@ export function ProjectWorkspaceOverview({ projects, folders, loading, error, on
   });
   const groups = [
     ...folders.folders.map((folder) => ({ id: folder.id, name: folder.name, projects: visible.filter((project) => membership[project.id] === folder.id) })),
-    { id: "", name: t("未归类项目"), projects: visible.filter((project) => !folderById.has(membership[project.id])) }
+    { id: "", name: t("未放入文件夹"), projects: visible.filter((project) => !folderById.has(membership[project.id])) }
   ].filter((group) => group.projects.length > 0);
   const filtered = Boolean(query.trim()) || status !== "all";
   const statusLabel = (value: Project["status"]) => t(value === "active" ? "进行中" : value === "paused" ? "已暂停" : "已完成");
@@ -54,9 +55,9 @@ export function ProjectWorkspaceOverview({ projects, folders, loading, error, on
           <label className="sr-only" htmlFor={searchId}>{t("搜索项目空间")}</label>
           <input id={searchId} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("搜索名称、说明或文件夹")} />
         </div>
-        <label className="workspace-overview__filter"><span className="sr-only">{t("按状态筛选")}</span><select value={status} onChange={(event) => setStatus(event.target.value)}>
+        <label className="workspace-overview__filter"><span className="sr-only">{t("按状态筛选")}</span><GlideSelect value={status} onChange={(event) => setStatus(event.target.value)}>
           <option value="all">{t("全部状态")}</option><option value="active">{t("进行中")}</option><option value="paused">{t("已暂停")}</option><option value="completed">{t("已完成")}</option>
-        </select></label>
+        </GlideSelect></label>
         <span className="workspace-overview__count" role="status">{t("{count} 个项目", { count: visible.length })}</span>
       </div>
       {loading && projects.length === 0 ? <div className="workspace-overview__empty" role="status">{t("正在读取项目…")}</div>
