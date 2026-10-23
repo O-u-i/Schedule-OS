@@ -25,6 +25,7 @@ import "./planning.css";
 type View = "focus" | "outline" | "timeline" | "weekly";
 const PLAN_REFERENCE_STATUS_KEY = "scheduleos.plan-reference-status.v1";
 const PLAN_RATING_KEY = "scheduleos.plan-project-rating.v1";
+const SHOW_ARCHIVED_REFERENCES_KEY = "scheduleos.show-archived-references.v1";
 type PlanReferenceStatuses = Record<string, ReferenceStatus>;
 function referenceEntityKey(entity: ReferenceEntity, id: string) { return `${entity}:${id}`; }
 function readPlanReferenceStatuses(): PlanReferenceStatuses {
@@ -61,6 +62,9 @@ export function PlanningPage({ view = "focus" }: { view?: View }) {
   const [referenceStatuses, setReferenceStatuses] = useState(readPlanReferenceStatuses);
   const [ratings, setRatings] = useState(readPlanRatings);
   const [sortByRating, setSortByRating] = useState(false);
+  const [showArchivedReferences, setShowArchivedReferences] = useState(() => {
+    try { return localStorage.getItem(SHOW_ARCHIVED_REFERENCES_KEY) === "true"; } catch { return false; }
+  });
   const renderReferenceStatus: RenderReferenceStatus = (entity, id, name) => <ReferenceStatusControl key={referenceEntityKey(entity, id)} name={name} value={referenceStatuses[referenceEntityKey(entity, id)] ?? "unseen"} onChange={status => {
     const next = { ...referenceStatuses, [referenceEntityKey(entity, id)]: status };
     setReferenceStatuses(next);
@@ -69,7 +73,7 @@ export function PlanningPage({ view = "focus" }: { view?: View }) {
   }} />;
   const today = todayKey();
   const dateWindow = observationWindow(today, view === "focus" ? "7d" : horizon);
-  const projects = snapshot?.projects.filter((item) => !item.archived_at) ?? [];
+  const projects = snapshot?.projects.filter((item) => !item.archived_at || (showArchivedReferences && (view === "outline" || view === "timeline"))) ?? [];
   const goals = snapshot?.goals.filter(item => item.status !== "archived") ?? [];
   const activeGoalIds = new Set(goals.map(goal => goal.id));
   const scopedGoalIds = new Set<string>();
@@ -85,7 +89,7 @@ export function PlanningPage({ view = "focus" }: { view?: View }) {
   const metadataWarningCount = snapshot?.nodes.filter((node) => node.metadata_warning && scopedProjects.some((project) => project.id === node.project_id)).length ?? 0;
   const outlineNodes = snapshot?.nodes.slice().sort(comparePlanNodes).filter((node) => scopedProjects.some((project) => project.id === node.project_id) && `${node.title} ${node.description}`.toLocaleLowerCase().includes(search.toLocaleLowerCase())) ?? [];
   const nodes = outlineNodes.filter((node) => nodeInWindow(node, dateWindow));
-  const activeNodes = nodes.filter((node) => node.node_type !== "container" && node.status !== "completed" && node.status !== "skipped");
+  const activeNodes = nodes.filter((node) => !projects.find(project => project.id === node.project_id)?.archived_at && node.node_type !== "container" && node.status !== "completed" && node.status !== "skipped");
   const focusNodes = partitionFocusNodes(nodes, today, dateWindow);
   const todayNodes = focusNodes.today;
   const openPreview = async (summary: string, operations: PlanOperation[]) => {
@@ -137,7 +141,12 @@ export function PlanningPage({ view = "focus" }: { view?: View }) {
       {(view === "outline" || view === "timeline") && metadataWarningCount > 0 && <div className="plan-notice plan-notice--warning" role="status"><strong>{t("行动元数据需要核对")}</strong><span>{t("有 {count} 个旧行动的扩展元数据不符合当前解析规则，或固定开始分钟无效。原值未修改；每次读取都会重新检查，所以提示会持续显示。这不是主本缺失，也不能据此断定原始内容丢失。", { count: metadataWarningCount })}</span><Link className="plan-link" to="/settings">{t("打开数据恢复设置")}</Link></div>}
       {(view === "outline" || view === "timeline") && <section className="plan-window-bar" aria-label={t("观察跨度")}><div className="plan-segments">{HORIZONS.map((item) => <button key={item.id} aria-pressed={horizon === item.id} onClick={() => setHorizon(item.id)}>{t(item.label)}</button>)}</div><span>{dateWindow.start} — {dateWindow.end}</span><p>{t("同一主本，不重复拆成五份任务")}</p></section>}
       <div className={`plan-content-grid${view === "focus" || view === "timeline" || view === "weekly" ? " plan-content-grid--wide" : ""}`}><div className="plan-primary-column">
-        {(view === "outline" || view === "timeline") && <><div className="plan-scope-bar"><label>{t("计划范围")}<GlideSelect aria-label={t("计划范围")} value={scope} onChange={event => setScope(event.target.value)}><option value="goals">{t("当前计划")}</option>{goals.map(goal => <option key={goal.id} value={goal.id}>{goal.title}</option>)}</GlideSelect></label><p>{t("筛选只改变显示，不移动或删除原计划。")}</p></div><div className="plan-section-toolbar"><h2>{view === "outline" ? t("从目标到行动") : t("计划区间")}<span>{activeNodes.length} {t(" 项待推进")}</span></h2><label className="plan-search"><span className="sr-only">{t("搜索行动")}</span><input placeholder={t("搜索行动与说明")} value={search} onChange={(event) => setSearch(event.target.value)} /></label></div></>}
+        {(view === "outline" || view === "timeline") && <><div className="plan-scope-bar"><label>{t("计划范围")}<GlideSelect aria-label={t("计划范围")} value={scope} onChange={event => setScope(event.target.value)}><option value="goals">{t("当前计划")}</option>{goals.map(goal => <option key={goal.id} value={goal.id}>{goal.title}</option>)}</GlideSelect></label><label className="plan-archive-toggle"><input type="checkbox" checked={showArchivedReferences} onChange={event => {
+          const checked = event.target.checked;
+          setShowArchivedReferences(checked);
+          try { localStorage.setItem(SHOW_ARCHIVED_REFERENCES_KEY, String(checked)); }
+          catch { setActionError(t("参考显示偏好未能保存，当前选择仅保留在本次窗口。")); }
+        }} />{t("显示归档参考")}</label><p>{t(showArchivedReferences ? "归档内容仅用于参考，不会恢复执行项目或打卡。" : "筛选只改变显示，不移动或删除原计划。")}</p></div><div className="plan-section-toolbar"><h2>{view === "outline" ? t("从目标到行动") : t("计划区间")}<span>{activeNodes.length} {t(" 项待推进")}</span></h2><label className="plan-search"><span className="sr-only">{t("搜索行动")}</span><input placeholder={t("搜索行动与说明")} value={search} onChange={(event) => setSearch(event.target.value)} /></label></div></>}
         {view === "focus" && <>
           <section className="plan-section plan-check-list"><header><h3>{t("今日完成情况")}</h3><span>{shortDate(today)}</span></header>{todayNodes.length ? todayNodes.map(node => <SpringCheck key={node.id} label={node.title} checked={node.status === "completed" || node.status === "skipped"} disabled={busy || !nativeAvailable || Boolean(node.metadata_warning)} onChange={(checked) => checkAction(node, checked)} />) : <div className="plan-quiet-empty"><p>{t("今天没有已排期项目。")}</p></div>}</section>
           <section className="plan-section plan-check-list"><header><h3>{t("未来 7 天完成情况")}</h3><span>{focusNodes.upcoming.length} {t(" 项")}</span></header>{focusNodes.upcoming.map(node => <SpringCheck key={node.id} label={node.title} checked={node.status === "completed" || node.status === "skipped"} disabled={busy || !nativeAvailable || Boolean(node.metadata_warning)} onChange={(checked) => checkAction(node, checked)} />)}{!focusNodes.upcoming.length && <p className="plan-helper">{t("这个窗口没有其他已排期项目。")}</p>}</section>
@@ -171,12 +180,13 @@ function ActionRow({ node, snapshot, renderReferenceStatus }: { node: PlanNode; 
 
 function Outline({ snapshot, nodes, folders, ratings, sortByRating, onSortByRating, onRate, onArchive, onEdit, renderReferenceStatus }: { snapshot: PlanSnapshot; nodes: PlanNode[]; folders: ProjectFolderCatalog; ratings: Record<string, number>; sortByRating: boolean; onSortByRating: (value: boolean) => void; onRate: (id: string, value: number) => void; onArchive: (id: string) => void; onEdit: (target: EditorTarget) => void; renderReferenceStatus: RenderReferenceStatus }) {
   const { t, locale } = useI18n();
-  const projects = snapshot.projects.filter((item) => !item.archived_at);
+  const projects = snapshot.projects;
   const renderProject = (project: PlanProject, folderLabel?: string) => {
     const projectNodes = nodes.filter(node => node.project_id === project.id && node.node_type !== "container");
     const dates = projectNodes.flatMap(node => [node.planned_start, node.planned_end].filter((date): date is string => Boolean(date))).sort();
     const planWindow = dates.length ? `${dates[0]} — ${dates.at(-1)}` : t("待排期");
-    return <SwipeArchiveRow key={project.id} label={project.name} onArchive={() => { if (window.confirm(t("归档项目“{name}”？安排与历史记录会保留。", { name: project.name }))) onArchive(project.id); }}><div className="plan-reference-item plan-reference-item--project"><details className="plan-outline-project"><summary><span className="plan-outline-line" /><strong>{project.name}</strong>{folderLabel && <small>{folderLabel}</small>}</summary><div className="plan-outline-project-body"><p className="plan-outline-basis">{t("判断依据：")}{t("当前进度 {progress}%，{actions} 项未完成行动", { progress: project.current_progress, actions: projectNodes.filter(node => !["completed", "skipped"].includes(node.status)).length })}</p><p className="plan-outline-next"><strong>{t("下一步")}</strong>{planningNarrative(project.description) || t("项目下一步待补充")}</p><p className="plan-outline-range"><strong>{t("计划区间")}</strong>{planWindow}</p>{nodes.filter((node) => node.project_id === project.id && !node.parent_id).map((node) => renderNode(node, new Set()))}{!nodes.some((node) => node.project_id === project.id) && <p className="plan-helper">{t("该文件夹尚无行动")}</p>}</div></details><div className="plan-project-controls">{renderReferenceStatus("project", project.id, project.name)}<PeekRating value={ratings[project.id] ?? 0} onChange={(value) => onRate(project.id, value)} ariaLabel={t("{name}个人评分", { name: project.name })} /></div></div></SwipeArchiveRow>;
+    const content = <div key={project.id} className="plan-reference-item plan-reference-item--project"><details className="plan-outline-project"><summary><span className="plan-outline-line" /><strong>{project.name}</strong>{project.archived_at && <small>{t("已归档参考")}</small>}{folderLabel && <small>{folderLabel}</small>}</summary><div className="plan-outline-project-body"><p className="plan-outline-basis">{t("判断依据：")}{t("当前进度 {progress}%，{actions} 项未完成行动", { progress: project.current_progress, actions: projectNodes.filter(node => !["completed", "skipped"].includes(node.status)).length })}</p><p className="plan-outline-next"><strong>{t("下一步")}</strong>{planningNarrative(project.description) || t("项目下一步待补充")}</p><p className="plan-outline-range"><strong>{t("计划区间")}</strong>{planWindow}</p>{nodes.filter((node) => node.project_id === project.id && !node.parent_id).map((node) => renderNode(node, new Set()))}{!nodes.some((node) => node.project_id === project.id) && <p className="plan-helper">{t("该文件夹尚无行动")}</p>}</div></details><div className="plan-project-controls">{renderReferenceStatus("project", project.id, project.name)}<PeekRating value={ratings[project.id] ?? 0} onChange={(value) => onRate(project.id, value)} ariaLabel={t("{name}个人评分", { name: project.name })} /></div></div>;
+    return project.archived_at ? content : <SwipeArchiveRow key={project.id} label={project.name} onArchive={() => { if (window.confirm(t("归档项目“{name}”？安排与历史记录会保留。", { name: project.name }))) onArchive(project.id); }}>{content}</SwipeArchiveRow>;
   };
   const renderNode = (node: PlanNode, visited: Set<string>): React.ReactNode => {
     if (visited.has(node.id)) return null;

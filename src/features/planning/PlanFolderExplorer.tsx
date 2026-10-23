@@ -19,6 +19,7 @@ export function PlanFolderExplorer({ projects, nodes, folders: catalog, onNewFol
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [descending, setDescending] = useState(false);
   const [context, setContext] = useState<FolderContext>(() => ({ projectId: projects[0]?.id ?? "", parentId: null }));
+  const canCreate = Boolean(context.projectId && projects.some(project => project.id === context.projectId && !project.archived_at));
   const groups = new Map<string, PlanProject[]>();
   projects.forEach(project => {
     const assigned = catalog.projectFolderIds[project.id];
@@ -68,8 +69,8 @@ export function PlanFolderExplorer({ projects, nodes, folders: catalog, onNewFol
       <div className="plan-folder-tools" role="toolbar" aria-label={t("文件夹工具")}>
         <button type="button" className="workspace-icon-button" disabled={!projects.length} aria-label={t(allCollapsed ? "展开所有文件夹" : "折叠所有文件夹")} title={t(allCollapsed ? "展开所有文件夹" : "折叠所有文件夹")} onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(folders))}><WorkspaceIcon name={allCollapsed ? "expand-all" : "collapse-all"} /></button>
         <button type="button" className="workspace-icon-button" disabled={!projects.length} aria-label={t(descending ? "按名称升序" : "按名称降序")} title={t(descending ? "按名称升序" : "按名称降序")} onClick={() => setDescending(value => !value)}><WorkspaceIcon name={descending ? "sort-asc" : "sort-desc"} /></button>
-        <button type="button" className="workspace-icon-button" disabled={!context.projectId} aria-label={t("新建文件夹")} title={t("新建文件夹")} onClick={() => onNewFolder(context.projectId, context.parentId)}><WorkspaceIcon name="folder-plus" /></button>
-        <button type="button" className="workspace-icon-button" disabled={!context.projectId} aria-label={t("新建笔记")} title={t("新建笔记")} onClick={() => onNewNote(context.projectId, context.parentId)}><WorkspaceIcon name="file-plus" /></button>
+        <button type="button" className="workspace-icon-button" disabled={!canCreate} aria-label={t("新建文件夹")} title={t("新建文件夹")} onClick={() => onNewFolder(context.projectId, context.parentId)}><WorkspaceIcon name="folder-plus" /></button>
+        <button type="button" className="workspace-icon-button" disabled={!canCreate} aria-label={t("新建笔记")} title={t("新建笔记")} onClick={() => onNewNote(context.projectId, context.parentId)}><WorkspaceIcon name="file-plus" /></button>
       </div>
     </header>
     {!projects.length ? <p className="plan-folder-explorer__empty">{t("暂无计划文件夹")}</p> : <nav className="plan-file-tree" aria-label={t("当前计划文件")}>

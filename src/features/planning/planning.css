@@ -55,9 +55,11 @@
 .plan-content-grid--wide { grid-template-columns:minmax(0,1fr); }
 .plan-content-grid--wide > .plan-context-column { grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); border-top:1px solid var(--plan-line); padding-top:24px; }
 .plan-scope-bar { display:flex; flex-wrap:wrap; align-items:center; gap:12px 20px; margin-bottom:20px; }
-.plan-scope-bar label { display:flex; align-items:center; gap:10px; font-size:12px; font-weight:600; }
+.plan-scope-bar label { display:flex; align-items:center; gap:10px; max-width:100%; white-space:nowrap; font-size:12px; font-weight:600; }
 .plan-scope-bar select { max-width:min(100%,390px); padding:8px 10px; border:1px solid var(--plan-line); border-radius:6px; background:var(--plan-panel); color:var(--plan-ink); }
 .plan-scope-bar p { color:var(--plan-muted); font-size:11px; }
+.plan-scope-bar .plan-archive-toggle { min-height:36px; font-weight:500; }
+.plan-archive-toggle input { width:16px; height:16px; accent-color:var(--plan-blue); }
 .plan-scope-bar a { margin-left:auto; }
 .plan-backlog summary { display:flex; cursor:pointer; justify-content:space-between; min-height:44px; align-items:center; border-bottom:1px solid var(--plan-line); }
 .plan-backlog summary::before { content:"+"; margin-right:10px; color:var(--plan-muted); }
@@ -284,7 +286,7 @@
   .plan-button--primary:hover { color:white; }
 }
 @media (max-width:1200px) { .plan-content-grid:not(.plan-content-grid--wide) { grid-template-columns:minmax(0,1fr) 260px; gap:24px; } .app-shell.app-shell--maker { grid-template-columns:190px minmax(0,1fr); } .app-shell--maker .main-content { padding:28px 24px; } .plan-window-bar > p { display:none; } }
-@media (max-width:1000px) { .plan-content-grid { grid-template-columns:1fr; } .plan-context-column { grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; } .plan-exchange { grid-column:1/-1; } .plan-page-header { align-items:start; } .plan-header-actions { flex-wrap:nowrap; } .plan-action-title small { font-size:11px; } }
+@media (max-width:1000px) { .plan-content-grid,.plan-content-grid:not(.plan-content-grid--wide) { grid-template-columns:1fr; } .plan-context-column { grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; } .plan-exchange { grid-column:1/-1; } .plan-page-header { align-items:start; } .plan-header-actions { flex-wrap:nowrap; } .plan-action-title small { font-size:11px; } }
 @media (max-width:760px) {
   .app-shell.app-shell--maker { display:block; }
   .app-shell--maker .sidebar { position:relative; height:auto; padding:18px 18px 10px; border-right:0; border-bottom:1px solid var(--plan-line); }

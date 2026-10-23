@@ -23,6 +23,44 @@ const setupDataSettings = () => render(<PlanDataSettings />);
 afterEach(() => { delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
 
 describe("planning workbench user paths", () => {
+  it.each(["outline", "timeline"] as const)("shows archived plans as references in %s without restoring execution data", async (view) => {
+    localStorage.clear();
+    const user = userEvent.setup();
+    const snapshot = structuredClone(initial);
+    snapshot.goals = [{ id: "g", title: "Retained direction", status: "draft" } as PlanSnapshot["goals"][number]];
+    snapshot.projects = [{ id: "p", name: "Archived reference", goal_id: "g", archived_at: "2026-10-20T12:00:00Z" } as PlanSnapshot["projects"][number]];
+    snapshot.nodes = [{ id: "n", project_id: "p", tree_id: "t", parent_id: null, title: "Retained action", description: "", node_type: "task", status: "not_started", planned_start: todayKey(), planned_end: todayKey(), deadline: null, scheduled_date: null } as PlanNode];
+    snapshot.projects.push({ id: "legacy", name: "Unlinked archive", goal_id: null, archived_at: "2026-10-20T12:00:00Z" } as PlanSnapshot["projects"][number]);
+    snapshot.nodes.push({ ...snapshot.nodes[0], id: "legacy-node", project_id: "legacy", title: "Unrelated old action" });
+    vi.mocked(planService.read).mockResolvedValue(snapshot);
+    try {
+      const page = setup(view);
+      const toggle = await screen.findByRole("checkbox", { name: "显示归档参考" });
+      expect(toggle).not.toBeChecked();
+      expect(screen.queryByText("Retained action")).not.toBeInTheDocument();
+      await user.click(toggle);
+      expect(screen.getAllByText("Retained action").length).toBeGreaterThan(0);
+      expect(screen.queryByText("Unrelated old action")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "归档项目 Archived reference" })).not.toBeInTheDocument();
+      if (view === "outline") {
+        expect(within(screen.getByRole("complementary", { name: "计划文件夹" })).getByRole("button", { name: "新建文件夹" })).toBeDisabled();
+        expect(within(screen.getByRole("complementary", { name: "计划文件夹" })).getByRole("button", { name: "新建笔记" })).toBeDisabled();
+        expect(screen.getByText("已归档参考")).toBeInTheDocument();
+      }
+      page.unmount();
+      const reopened = setup(view);
+      expect(await screen.findByRole("checkbox", { name: "显示归档参考" })).toBeChecked();
+      expect(screen.getAllByText("Retained action").length).toBeGreaterThan(0);
+      reopened.unmount();
+      setup("focus");
+      await screen.findByRole("heading", { name: "今日完成情况" });
+      expect(screen.queryByRole("checkbox", { name: "Retained action" })).not.toBeInTheDocument();
+      expect(snapshot.projects[0].archived_at).toBe("2026-10-20T12:00:00Z");
+      expect(planService.apply).not.toHaveBeenCalled();
+      expect(planService.previewManual).not.toHaveBeenCalled();
+      expect(workTreeMock.updateNode).not.toHaveBeenCalled();
+    } finally { localStorage.clear(); }
+  });
   it("shows the weekly reference title only once at page level", async () => {
     vi.mocked(planService.read).mockResolvedValue(structuredClone(initial));
     setup("weekly");
@@ -459,7 +497,7 @@ beforeEach(() => { folderCatalogMock.value = { folders: [], projectFolderIds: {}
     await user.click(screen.getByRole("button", { name: "预览变更" }));
     const adopt = await screen.findByRole("button", { name: "采用到主本" }); expect(adopt).toBeDisabled();
     expect(planService.previewManual).toHaveBeenCalledWith(expect.objectContaining({ revision: 4 }), "新增目标", [expect.objectContaining({ entity: "goal", action: "upsert", data: expect.objectContaining({ title: "合成验收目标" }) })]);
-    await user.click(screen.getByRole("checkbox")); await user.click(adopt);
+    await user.click(screen.getByRole("checkbox", { name: "我已核对字段新旧值，确认目标、实际状态、硬截止或重要承诺变更" })); await user.click(adopt);
     await waitFor(() => expect(planService.apply).toHaveBeenCalledWith(preview, true));
     expect(await screen.findByText("变更已保存到主本。")).toBeInTheDocument();
   });

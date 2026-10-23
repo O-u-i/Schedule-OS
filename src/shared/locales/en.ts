@@ -8,6 +8,10 @@ import { calendarEnglish } from "./calendar";
 
 const english: Record<string, string> = {
   ...candidateEnglish,
+  "显示归档参考": "Show archived references",
+  "已归档参考": "Archived reference",
+  "归档内容仅用于参考，不会恢复执行项目或打卡。": "Archived content is reference-only; execution projects and check-ins stay archived.",
+  "参考显示偏好未能保存，当前选择仅保留在本次窗口。": "The reference display preference could not be saved. This choice applies only to this window.",
   "简体中文": "Simplified Chinese",
   "英语": "English",
   "手动记录": "Manual entry",
