@@ -38,7 +38,8 @@ export function overlapsWindow(start: string | null, end: string | null, window:
   return first <= window.end && last >= window.start;
 }
 
-export function nodeInWindow(node: PlanNode, window: DateWindow): boolean {
+export function nodeInWindow(node: PlanNode, window: DateWindow, reference = false): boolean {
+  if (reference && node.reference_date) return node.reference_date >= window.start && node.reference_date <= window.end;
   const anchors = [node.scheduled_date, node.deadline].filter((value): value is string => Boolean(value));
   const hasRange = Boolean(node.planned_start || node.planned_end);
   return (!hasRange && !anchors.length) || (hasRange && overlapsWindow(node.planned_start, node.planned_end, window)) || anchors.some(date => date >= window.start && date <= window.end);
@@ -109,6 +110,17 @@ export function appointmentLabel(node: PlanNode, locale: string): string | null 
 export function comparePlanNodes(a: PlanNode, b: PlanNode): number {
   const date = (node: PlanNode) => node.planned_start ?? node.scheduled_date ?? node.deadline ?? node.planned_end ?? "9999-12-31";
   return date(a).localeCompare(date(b)) || (a.appointment_start_minute ?? 1440) - (b.appointment_start_minute ?? 1440);
+}
+
+/** Compact display only; original titles, factual dates and paths remain intact. */
+export function referenceTitle(title: string): string {
+  return title
+    .replace(/^(?:内部)?(?:\d{4}-)?\d{1,2}[/-]\d{1,2}[｜|：:\s]*/u, "")
+    .replace(/^\d{1,2}:\d{2}\s*/u, "")
+    .replace(/｜(?:不是学校截止|内部[^｜]*非通用截止)$/u, "")
+    .replace(/(复盘｜)(?:\d{4}-)?\d{1,2}[/-]\d{1,2}[：:]\s*/u, "$1")
+    .replace(/^GMAT独立backlog｜/u, "GMAT要求与诊断｜")
+    .replace(/^文书待办｜/u, "文书准备｜").trim() || title;
 }
 
 export function hasUnknownAppointmentDuration(nodes: PlanNode[], window: DateWindow): boolean {

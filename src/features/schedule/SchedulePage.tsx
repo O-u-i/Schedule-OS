@@ -23,7 +23,7 @@ import { formatChineseDate } from "../../shared/dates";
 import { RoutineAgendaPanel } from "../routine/RoutineAgendaPanel";
 import { agendaService, type RoutineEvent } from "../routine/agendaService";
 import { readAgendaDrag } from "../routine/agendaDrag";
-import { agendaLink } from "../routine/agendaNavigation";
+import { AgendaEventEditor } from "../routine/AgendaEventEditor";
 import { GlideSelect } from "../../shared/components/GlideSelect";
 import "./calendar.css";
 
@@ -49,6 +49,7 @@ export function SchedulePage() {
   const [quickProjectId, setQuickProjectId] = useState("");
   const [routineEvents, setRoutineEvents] = useState<RoutineEvent[]>([]);
   const [agendaDropDate, setAgendaDropDate] = useState("");
+  const [editingAgenda, setEditingAgenda] = useState<RoutineEvent | null>(null);
 
   const dropAgendaOnCalendar = async (event: ReactDragEvent<HTMLDivElement>, date: string) => {
     const item = readAgendaDrag(event.dataTransfer);
@@ -179,7 +180,7 @@ export function SchedulePage() {
             dropPulseDate={dropPulseDate}
             animated={animationsEnabled}
             routineEvents={routineEvents}
-            onOpenRoutine={(item) => { if (item.scheduledDate) window.location.hash = agendaLink("weekly", item.scheduledDate, item.id); }}
+            onOpenRoutine={setEditingAgenda}
             agendaDropDate={agendaDropDate}
             onAgendaDragOver={setAgendaDropDate}
             onAgendaDragLeave={(date) => setAgendaDropDate(current => current === date ? "" : current)}
@@ -208,6 +209,7 @@ export function SchedulePage() {
         </aside>
       </div>
 
+      {editingAgenda && <AgendaEventEditor item={editingAgenda} date={workspace.selectedDate} onClose={() => setEditingAgenda(null)} />}
       {editingProject && (
         <ProjectForm
           project={editingProject === "new" ? undefined : editingProject}

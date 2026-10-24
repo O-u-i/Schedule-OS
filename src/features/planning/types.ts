@@ -9,6 +9,8 @@ export interface PlanNode {
   status: "not_started" | "in_progress" | "completed" | "blocked" | "skipped"; node_type: string;
   planned_start: string | null; planned_end: string | null; deadline: string | null; estimate_minutes: number | null;
   appointment_start_minute?: number | null;
+  /** Editable reference placement, never an execution schedule or deadline. */
+  reference_date?: string | null;
   /** Read-only diagnostic; raw metadata is never rewritten by snapshot reads. */
   metadata_warning?: string;
   acceptance_criteria: string; scheduled_date: string | null; include_in_progress: number | boolean;
@@ -32,6 +34,6 @@ export interface PackagePreview {
   changes: { entity: Entity; action: string; id: string; label: string; before?: Record<string, unknown> | null; after?: Record<string, unknown> | null }[];
   risks: string[]; requires_confirmation: boolean;
 }
-export interface IncomingPackage { name: string; valid: boolean; error: string | null; package_id: string | null; summary: string | null; already_applied: boolean; }
+export interface IncomingPackage { master_id?: string; base_revision?: number; name: string; valid: boolean; error: string | null; package_id: string | null; summary: string | null; already_applied: boolean; }
 export interface PackageCatalog { exchange_directory: string | null; packages: IncomingPackage[]; snapshot_stale: boolean; }
 export interface ApplyResult { package_id: string; already_applied: boolean; revision: number; snapshot_stale: boolean; export_error: string | null; }

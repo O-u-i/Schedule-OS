@@ -12,9 +12,10 @@ interface Props {
   folders: ProjectFolderCatalog;
   onNewFolder: (projectId: string, parentId: string | null) => void;
   onNewNote: (projectId: string, parentId: string | null) => void;
+  onSelectNode?: (id: string) => void;
 }
 
-export function PlanFolderExplorer({ projects, nodes, folders: catalog, onNewFolder, onNewNote }: Props) {
+export function PlanFolderExplorer({ projects, nodes, folders: catalog, onNewFolder, onNewNote, onSelectNode }: Props) {
   const { t, locale } = useI18n();
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [descending, setDescending] = useState(false);
@@ -55,7 +56,7 @@ export function PlanFolderExplorer({ projects, nodes, folders: catalog, onNewFol
     nodes.filter(node => node.project_id === projectId && node.parent_id === parentId)
   ).map(node => {
     if (visited.has(node.id)) return null;
-    if (node.node_type !== "container") return <button type="button" key={node.id} className="plan-file-note" onClick={() => setContext({ projectId, parentId: node.parent_id })}><WorkspaceIcon name="file" /><span>{node.title}</span></button>;
+    if (node.node_type !== "container") return <button type="button" key={node.id} className="plan-file-note" onClick={() => { setContext({ projectId, parentId: node.parent_id }); onSelectNode?.(node.id); }}><WorkspaceIcon name="file" /><span>{node.title}</span></button>;
     const next = new Set(visited).add(node.id);
     return <details key={node.id} className="plan-file-folder plan-file-folder--nested" open={!collapsed.has(node.id)} onToggle={event => setOpen(node.id, event.currentTarget.open)}>
       <summary onClick={() => setContext({ projectId, parentId: node.id })}><WorkspaceIcon name="folder" /><span>{node.title}</span></summary>

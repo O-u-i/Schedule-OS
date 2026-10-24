@@ -30,14 +30,16 @@ describe("overnight routine", () => {
     expect(running?.start).toBeGreaterThanOrEqual(600);
     expect(breakfast?.start).toBeGreaterThanOrEqual(running!.end);
   });
-  it("places an hour of English and the weekend quiz around appointments, with an unscheduled fallback", () => {
+  it("keeps reference times stable beside temporary appointments and flags conflicts", () => {
     const appointment: ReferencePeriod & { date: string } = { id: "meeting", title: "Meeting", date: "2026-10-21", start: 1140, end: 1200, kind: "agenda", lane: 0, lanes: 1 };
     const days = buildReferenceWeek([], "2026-10-21", DEFAULT_REFERENCE_TEMPLATE, [appointment]);
     for (const day of days) {
       const english = day.periods.find(item => item.id === "english")!;
       expect(english.end - english.start).toBe(60);
-      expect(day.periods.filter(item => item.id !== "english").every(item => english.end <= item.start || english.start >= item.end)).toBe(true);
+      expect(english).toMatchObject({ start: 1140, end: 1200 });
+      expect(day.periods.filter(item => item.id !== "english" && item.kind !== "agenda").every(item => english.end <= item.start || english.start >= item.end)).toBe(true);
     }
+    expect(days[2].overlaps).toBe(true);
     expect(days[6].periods.find(item => item.id === "weekend-quiz")).toMatchObject({ title: "周末小考（可调示例）", end: 930, start: 900 });
     const full = buildReferenceWeek([early, { ...early, id: "full", start_minute: 0, end_minute: 1440 }], "2026-10-21")[0];
     expect(full.periods.some(item => item.id === "english")).toBe(false);

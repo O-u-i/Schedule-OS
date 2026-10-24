@@ -17,9 +17,14 @@ export function PlanDataSettings() {
   const [preview, setPreview] = useState<PackagePreview | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [exchangeOpen, setExchangeOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [notice, setNotice] = useState("");
+
+  const isHistorical = (item: NonNullable<typeof catalog>["packages"][number]) => item.already_applied || Boolean(snapshot && (item.master_id && item.master_id !== snapshot.master_id || item.base_revision !== undefined && item.base_revision !== snapshot.revision));
+  const currentPackages = catalog?.packages.filter(item => !isHistorical(item)) ?? [];
+  const historicalPackages = catalog?.packages.filter(isHistorical) ?? [];
 
   const previewStale = Boolean(preview && (!snapshot || snapshot.revision !== preview.current_revision || (preview.master_id !== undefined && preview.master_id !== snapshot.master_id) || (!preview.already_applied && preview.base_revision !== preview.current_revision)));
   const run = async (work: () => Promise<void>) => {
@@ -76,7 +81,8 @@ export function PlanDataSettings() {
         <input ref={fileInput} className="sr-only" type="file" aria-hidden="true" tabIndex={-1} accept=".json,application/json" aria-label={t("预览候选操作文件")} aria-describedby="operation-import-hint" disabled={busy} onChange={event => void importOperations(event)} />
         <p id="operation-import-hint" className="plan-caption">{t("只接受操作数组，不是完整计划包。会以最新主本生成预览；没有历史基线，不代表已自动合并，请逐项核对旧值。不会自动采用。")}</p>
       </div>
-      <div className="plan-package-list">{catalog?.packages.map(item => <div className="plan-package" key={item.name}><strong>{item.summary || item.name}</strong>{item.already_applied && <p className="plan-caption">{t("已采用；可预览核对")}</p>}{!item.valid ? <p className="plan-inline-error">{item.error ? t(item.error) : t("计划包无效")}</p> : <button className="plan-link" disabled={busy} onClick={() => void run(async () => { setPreview(await planService.previewFile(item.name)); setConfirmed(false); })}>{t(item.already_applied ? "预览已采用的计划包" : "预览计划包")}</button>}</div>)}{!catalog?.packages.length && <p className="plan-caption">{t("没有待采用的完整计划包")}</p>}</div>
+      <div className="plan-package-list">{currentPackages.map(item => <div className="plan-package" key={item.name}><strong>{item.summary || item.name}</strong>{!item.valid ? <p className="plan-inline-error">{item.error ? t(item.error) : t("计划包无效")}</p> : <button className="plan-link" disabled={busy} onClick={() => void run(async () => { setPreview(await planService.previewFile(item.name)); setConfirmed(false); })}>{t("预览计划包")}</button>}</div>)}{!currentPackages.length && <p className="plan-caption">{t("没有待采用的完整计划包")}</p>}</div>
+      {historicalPackages.length > 0 && <div className="plan-package-history"><button className="plan-link" aria-expanded={historyOpen} onClick={() => setHistoryOpen(value => !value)}>{t(historyOpen ? "收起历史计划包（{count}）" : "查看历史计划包（{count}）", { count: historicalPackages.length })}</button>{historyOpen && <div className="plan-package-list">{historicalPackages.map(item => <div className="plan-package" key={item.name}><strong>{item.summary || item.name}</strong><p className="plan-caption">{t(item.already_applied ? "已采用；可预览核对" : "旧基线草案；不会再次采用，请基于最新主本重新生成。")}</p>{item.already_applied && <button className="plan-link" disabled={busy} onClick={() => void run(async () => { setPreview(await planService.previewFile(item.name)); setConfirmed(false); })}>{t("预览已采用的计划包")}</button>}</div>)}</div>}</div>}
       <div className="plan-exchange-actions"><button className="plan-button" disabled={busy || !snapshot.exchange_directory} onClick={exportSnapshot}>{t("导出反馈")}</button><button className="plan-link" disabled={busy} onClick={() => setExchangeOpen(true)}>{t("设置目录")}</button></div>
       <p className="plan-caption plan-break">{snapshot.exchange_directory || t("尚未设置交换目录")}</p>
     </section>}

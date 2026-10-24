@@ -23,6 +23,93 @@ const setupDataSettings = () => render(<PlanDataSettings />);
 afterEach(() => { delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
 
 describe("planning workbench user paths", () => {
+  it("shows this weeks archived reference actions without executable checkboxes", async () => {
+    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial), goals: [{ id: "g", title: "Direction", status: "draft" } as PlanSnapshot["goals"][number]], projects: [{ id: "p", name: "Project", goal_id: "g", archived_at: "2026-10-23" } as PlanSnapshot["projects"][number]], nodes: [{ id: "n", project_id: "p", parent_id: null, title: "Read-only weekly plan", description: "", node_type: "task", status: "not_started", reference_date: todayKey() } as PlanNode] });
+    setup("focus");
+    expect(await screen.findByText("Read-only weekly plan")).toBeVisible();
+    expect(screen.queryByRole("checkbox", { name: "Read-only weekly plan" })).not.toBeInTheDocument();
+    expect(planService.apply).not.toHaveBeenCalled();
+    expect(workTreeMock.updateNode).not.toHaveBeenCalled();
+  });
+  it("collapses and reopens the outline hierarchy without hiding its action index", async () => {
+    const user = userEvent.setup();
+    localStorage.clear();
+    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial), goals: [{ id: "g", title: "Direction", status: "draft" } as PlanSnapshot["goals"][number]], projects: [{ id: "p", name: "Project", goal_id: "g", archived_at: null } as PlanSnapshot["projects"][number]] });
+    setup("outline");
+    await user.click(await screen.findByRole("button", { name: "折叠全部" }));
+    expect(document.querySelector(".plan-goal")).not.toHaveAttribute("open");
+    expect(document.querySelector(".plan-outline-project")).not.toHaveAttribute("open");
+    await user.click(screen.getByRole("button", { name: "展开全部" }));
+    expect(document.querySelector(".plan-goal")).toHaveAttribute("open");
+    expect(document.querySelector(".plan-outline-project")).toHaveAttribute("open");
+  });
+  it("opens and focuses the action when its folder entry is selected", async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
+    vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial),
+      goals: [{ id: "g", title: "Direction", status: "draft" } as PlanSnapshot["goals"][number]],
+      projects: [{ id: "p", name: "Project", goal_id: "g", archived_at: null } as PlanSnapshot["projects"][number]],
+      nodes: [{ id: "n", project_id: "p", tree_id: "tree", parent_id: null, title: "Find this step", description: "", node_type: "task", status: "not_started" } as PlanNode] });
+    setup("outline");
+    const folders = await screen.findByRole("complementary", { name: "计划文件夹" });
+    await user.click(within(folders).getByRole("button", { name: "Find this step" }));
+    const details = document.querySelector(".plan-action");
+    expect(details).toHaveAttribute("open");
+    expect(details?.querySelector("summary")).toHaveFocus();
+  });
+  it("opens the entire authored reference plan and filters a selected horizon without changing its dates", async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
+    const snapshot = structuredClone(initial);
+    snapshot.goals = [{ id: "g", title: "Direction", status: "draft" } as PlanSnapshot["goals"][number]];
+    snapshot.projects = [{ id: "p", name: "Project", goal_id: "g", archived_at: null } as PlanSnapshot["projects"][number]];
+    snapshot.nodes = ["2026-10-21", "2026-10-28", "2027-01-10"].map((date, index) => ({ id: `n${index}`, project_id: "p", tree_id: "tree", parent_id: null, title: `Plan ${index}`, description: "", reference_date: date, node_type: "task", status: "not_started" } as PlanNode));
+    vi.mocked(planService.read).mockResolvedValue(snapshot);
+    setup("timeline");
+    expect(await screen.findByRole("button", { name: "Plan 0" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Plan 2" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "1 周" }));
+    expect(screen.queryByRole("button", { name: "Plan 0" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Plan 1" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Plan 2" })).not.toBeInTheDocument();
+    expect(planService.apply).not.toHaveBeenCalled();
+  });
+  it("saves a timeline reference date with no actual or deadline edits", async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
+    const snapshot = structuredClone(initial);
+    snapshot.goals = [{ id: "g", title: "Direction", status: "draft" } as PlanSnapshot["goals"][number]];
+    snapshot.projects = [{ id: "p", name: "Project", goal_id: "g", archived_at: "2026-10-23" } as PlanSnapshot["projects"][number]];
+    snapshot.nodes = [{ id: "n", project_id: "p", tree_id: "tree", parent_id: null, title: "Move reference", description: "", planned_start: todayKey(), deadline: "2027-01-01", node_type: "task", status: "not_started" } as PlanNode];
+    vi.mocked(planService.read).mockResolvedValue(snapshot);
+    const safe = { ...preview, risks: [], requires_confirmation: false };
+    vi.mocked(planService.previewManual).mockResolvedValue(safe);
+    vi.mocked(planService.apply).mockImplementation(async () => { snapshot.nodes[0].reference_date = "2026-10-28"; return { package_id: "package", already_applied: false, revision: 5, snapshot_stale: false, export_error: null }; });
+    setup("timeline");
+    const card = await screen.findByRole("button", { name: "Move reference" });
+    await user.dblClick(card);
+    fireEvent.change(screen.getByLabelText("参考日期"), { target: { value: "2026-10-28" } });
+    await waitFor(() => expect(planService.apply).toHaveBeenCalledWith(safe, false));
+    expect(planService.previewManual).toHaveBeenCalledWith(snapshot, expect.any(String), [{ entity: "node", action: "upsert", id: "n", data: { reference_date: "2026-10-28" } }]);
+    expect(snapshot.nodes[0].status).toBe("not_started");
+    expect(snapshot.nodes[0].deadline).toBe("2027-01-01");
+    expect(document.querySelector('[data-date="2026-10-28"]')).toHaveTextContent("Move reference");
+  });
+  it("shows retained reference plans expanded by default without restoring archived execution", async () => {
+    localStorage.clear();
+    const snapshot = structuredClone(initial);
+    snapshot.goals = [{ id: "g", title: "Reference direction", status: "draft" } as PlanSnapshot["goals"][number]];
+    snapshot.projects = [{ id: "p", name: "Reference project", goal_id: "g", archived_at: "2026-10-23" } as PlanSnapshot["projects"][number]];
+    snapshot.nodes = [{ id: "n", project_id: "p", tree_id: "tree", parent_id: null, title: "Visible next step", description: "", planned_start: todayKey(), node_type: "task", status: "not_started" } as PlanNode];
+    vi.mocked(planService.read).mockResolvedValue(snapshot);
+    setup("outline");
+    await screen.findByRole("combobox", { name: "Reference direction审查状态" });
+    const action = await within(document.querySelector(".plan-outline") as HTMLElement).findByText("Visible next step");
+    expect(action).toBeVisible();
+    expect(document.querySelector(".plan-goal")).toHaveAttribute("open");
+    expect(snapshot.projects[0].archived_at).toBe("2026-10-23");
+    expect(planService.apply).not.toHaveBeenCalled();
+  });
   it.each(["outline", "timeline"] as const)("shows archived plans as references in %s without restoring execution data", async (view) => {
     localStorage.clear();
     const user = userEvent.setup();
@@ -36,7 +123,9 @@ describe("planning workbench user paths", () => {
     try {
       const page = setup(view);
       const toggle = await screen.findByRole("checkbox", { name: "显示归档参考" });
-      expect(toggle).not.toBeChecked();
+      expect(toggle).toBeChecked();
+      expect(screen.getByText("1 项参考行动")).toBeVisible();
+      await user.click(toggle);
       expect(screen.queryByText("Retained action")).not.toBeInTheDocument();
       await user.click(toggle);
       expect(screen.getAllByText("Retained action").length).toBeGreaterThan(0);
@@ -106,13 +195,13 @@ describe("planning workbench user paths", () => {
     expect(await screen.findByRole("checkbox", { name: "Current action" })).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "Old action" })).not.toBeInTheDocument();
   });
-  it("starts each outline goal collapsed while leaving its own reference status available", async () => {
+  it("starts each outline goal expanded while leaving its own reference status available", async () => {
     localStorage.clear();
     vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial), goals: [{ id: "g-compact", parent_id: null, title: "Compact goal", description: "Next step", success_criteria: "Basis", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "draft" }] });
     setup("outline");
     const status = await screen.findByRole("combobox", { name: "Compact goal审查状态" });
     expect(status).toHaveTextContent("未审查");
-    expect(document.querySelector(".plan-goal")).not.toHaveAttribute("open");
+    expect(document.querySelector(".plan-goal")).toHaveAttribute("open");
   });
   it("gives every outline item exactly three independent GlideSelect review states", async () => {
     const user = userEvent.setup();
@@ -129,7 +218,7 @@ describe("planning workbench user paths", () => {
     await screen.findByRole("combobox", { name: "Reference goal审查状态" });
     await within(document.querySelector(".plan-outline") as HTMLElement).findByText("Reference action");
     expect(screen.queryByText("未开始")).not.toBeInTheDocument();
-    const states = ["未审查", "已审查", "未通过"];
+    const states = ["未审查", "已审查", "已完成"];
     const labels = ["Reference goal", "Reference project", "Reference group", "Reference action"];
     for (const label of labels) {
       const select = screen.getByRole("combobox", { name: `${label}审查状态` });
@@ -151,21 +240,22 @@ describe("planning workbench user paths", () => {
     expect(screen.getByRole("combobox", { name: "Reference action审查状态" })).toHaveTextContent("未审查");
     expect(groupDetails).toHaveAttribute("open");
     const projectDetails = document.querySelector(".plan-reference-item--project > .plan-outline-project");
-    expect(projectDetails).not.toHaveAttribute("open");
+    expect(projectDetails).toHaveAttribute("open");
     await user.click(projectStatus);
     await user.click(screen.getByRole("option", { name: "已审查" }));
     expect(projectStatus).toHaveTextContent("已审查");
+    expect(projectDetails).toHaveAttribute("open");
+    fireEvent.click(projectDetails?.querySelector("summary") as HTMLElement);
     expect(projectDetails).not.toHaveAttribute("open");
     fireEvent.click(projectDetails?.querySelector("summary") as HTMLElement);
-    expect(projectDetails).toHaveAttribute("open");
     const actionStatus = screen.getByRole("combobox", { name: "Reference action审查状态" });
     const actionDetails = document.querySelector(".plan-reference-item--action > details.plan-action");
     expect(actionDetails).not.toHaveAttribute("open");
     await user.click(actionStatus);
-    await user.click(screen.getByRole("option", { name: "未通过" }));
-    expect(actionStatus).toHaveTextContent("未通过");
+    await user.click(screen.getByRole("option", { name: "已完成" }));
+    expect(actionStatus).toHaveTextContent("已完成");
     expect(actionDetails).not.toHaveAttribute("open");
-    expect(JSON.parse(localStorage.getItem("scheduleos.plan-reference-status.v1") ?? "{}")).toMatchObject({ "node:group-ref": "referenced", "project:p-ref": "referenced", "node:n-ref": "not_referenced" });
+    expect(JSON.parse(localStorage.getItem("scheduleos.plan-reference-status.v1") ?? "{}")).toMatchObject({ "node:group-ref": "referenced", "project:p-ref": "referenced", "node:n-ref": "completed" });
   });
   it("keeps the timeline to action titles while preserving outline review status", async () => {
     localStorage.clear();

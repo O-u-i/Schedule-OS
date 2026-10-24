@@ -262,6 +262,46 @@ describe("weekly reference, separate from check-ins", () => {
       expect(agendaService.createPending).not.toHaveBeenCalled();
     } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
   });
+  it("keeps the same reference cards when an unknown-end temporary item is moved", async () => {
+    const item: RoutineEvent = { id: "research", title: "Research exam options", scheduledDate: "2026-10-25", startMinute: 540, endMinute: null, status: "scheduled", updatedAt: "v1" };
+    vi.mocked(agendaService.listRange).mockResolvedValue([item]);
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    const { container } = render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-10-25" />);
+    try {
+      const event = await screen.findByRole("button", { name: /Research exam options/ });
+      const sunday = container.querySelector<HTMLElement>('[data-reference-date="2026-10-25"]')!;
+      expect(within(sunday).getByRole("button", { name: /周末小考/ })).toBeInTheDocument();
+      const before = Array.from(sunday.querySelectorAll<HTMLElement>(".is-suggestion,.is-exercise"), element => [element.textContent, element.style.top]);
+      vi.mocked(agendaService.listRange).mockResolvedValue([{ ...item, startMinute: 780, updatedAt: "v2" }]);
+      const transfer = makeDataTransfer();
+      fireEvent(event, dragEvent("dragstart", transfer));
+      fireEvent(sunday, dragEvent("drop", transfer, 288));
+      window.dispatchEvent(new CustomEvent("personal-schedule-data-changed", { detail: { entity: "schedule" } }));
+      await waitFor(() => expect(screen.getByRole("button", { name: /Research exam options/ })).toHaveTextContent("13:00"));
+      expect(Array.from(sunday.querySelectorAll<HTMLElement>(".is-suggestion,.is-exercise"), element => [element.textContent, element.style.top])).toEqual(before);
+    } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
+  });
+  it("shows a dated temporary event without a fake clock position and opens half-hour editing", async () => {
+    const show = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value(this: HTMLDialogElement) { this.setAttribute("open", ""); } });
+    const item: RoutineEvent = { id: "video", title: "Record video", scheduledDate: "2026-10-27", startMinute: null, endMinute: null, durationMinutes: 30, status: "scheduled", updatedAt: "v1" };
+    vi.mocked(agendaService.listRange).mockResolvedValue([item]);
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    const { container } = render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-10-27" />);
+    try {
+      const card = await screen.findByRole("button", { name: /Record video/ });
+      expect(card).toHaveTextContent("时间待定");
+      expect(card).toHaveTextContent("0.5 h");
+      expect(container.querySelector('[data-reference-date="2026-10-27"]')).not.toContainElement(card);
+      await userEvent.dblClick(card);
+      const editor = screen.getByRole("dialog", { name: "临时日程编辑" });
+      expect(within(editor).getByLabelText("开始时间（可稍后设置）")).toHaveValue("");
+      expect(within(editor).getByLabelText("时长（小时）")).toHaveValue(0.5);
+    } finally {
+      Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+      if (show) Object.defineProperty(HTMLDialogElement.prototype, "showModal", show); else Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+    }
+  });
   it("opens a calendar-linked event on the weekly board and keeps cancellation available without a duplicate list", async () => {
     const previousHash = window.location.hash;
     const show = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
@@ -279,6 +319,7 @@ describe("weekly reference, separate from check-ins", () => {
       const detail = await screen.findByRole("dialog", { name: "详情" });
       expect(within(detail).getByText("FE meeting")).toBeVisible();
       expect(screen.queryByRole("region", { name: "对应日期的临时日程" })).not.toBeInTheDocument();
+      expect(within(detail).getByRole("button", { name: "调整时间与时长" })).toBeEnabled();
       await user.click(within(detail).getByRole("button", { name: "取消临时日程" }));
       await waitFor(() => expect(agendaService.cancel).toHaveBeenCalledWith("meeting", "v2"));
     } finally {

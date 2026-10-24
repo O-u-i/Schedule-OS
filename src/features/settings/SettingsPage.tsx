@@ -8,6 +8,7 @@ import { settingsService } from "./settingsService";
 import { PlanDataSettings } from "../planning/PlanDataSettings";
 import { GlideSelect } from "../../shared/components/GlideSelect";
 import { ArchivedProjectsPanel } from "./ArchivedProjectsPanel";
+import { version } from "../../../package.json";
 
 export function SettingsPage() {
   const { t, locale, setLocale } = useI18n();
@@ -77,7 +78,7 @@ export function SettingsPage() {
     <div className="page page--narrow">
       <header className="page-header">
         <div>
-          <span className="eyebrow">{t("设置")}</span>
+          <span className="eyebrow">{t("设置")} · v{version}</span>
           <h1>{t("让你的项目节奏稳定运行")}</h1>
           <p>{t("管理桌面缩略窗、开机启动、动效和本地数据安全。")}</p>
         </div>

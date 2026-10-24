@@ -2,6 +2,9 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { I18nProvider } from "../../shared/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PlanTimeline } from "./PlanTimeline";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import type { ReferenceStatus } from "./ReferenceStatusControl";
 import type { PlanNode } from "./types";
 
 const makeNode = (id: string, data: Partial<PlanNode> = {}): PlanNode => ({
@@ -13,6 +16,66 @@ const window = { start: "2026-10-21", end: "2026-10-27" };
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe("single planning route", () => {
+  it("shows the action without legacy date prefixes or deadline disclaimers", () => {
+    const node = makeNode("checkpoint", { planned_start: "2026-10-22", title: "内部10/28作业目标检视｜不是学校截止" });
+    render(<PlanTimeline nodes={[node]} window={window} />);
+    expect(screen.getByText("作业目标检视", { selector: "strong" })).toBeInTheDocument();
+    expect(node.title).toBe("内部10/28作业目标检视｜不是学校截止");
+  });
+  it("moves only onto a timeline date zone and leaves off-grid or cancelled drags unchanged", async () => {
+    vi.stubGlobal("PointerEvent", MouseEvent);
+    const move = vi.fn(async () => undefined);
+    const { container } = render(<PlanTimeline nodes={[makeNode("Move me", { planned_start: "2026-10-22" })]} window={window} onDateChange={move} />);
+    const card = screen.getByRole("button", { name: "Move me" });
+    let target: Element = document.body;
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => target });
+    const drag = (cancel = false) => {
+      fireEvent.pointerDown(card, { button: 0, pointerId: 7, clientX: 10, clientY: 10 });
+      fireEvent.pointerMove(globalThis.window, { pointerId: 7, clientX: 100, clientY: 100 });
+      fireEvent[cancel ? "pointerCancel" : "pointerUp"](globalThis.window, { pointerId: 7, clientX: 100, clientY: 100 });
+    };
+    drag();
+    expect(move).not.toHaveBeenCalled();
+    target = container.querySelector('[data-date="2026-10-27"] time')!;
+    drag(true);
+    expect(move).not.toHaveBeenCalled();
+    drag();
+    expect(move).toHaveBeenCalledWith(expect.objectContaining({ id: "Move me" }), "2026-10-27");
+  });
+  it("opens only review state and date on doubleclick and moves the single card", async () => {
+    const user = userEvent.setup();
+    function Timeline() {
+      const [node, setNode] = useState(makeNode("Read evidence", { planned_start: "2026-10-22", deadline: "2026-12-01" }));
+      const [status, setStatus] = useState<ReferenceStatus>("unseen");
+      return <PlanTimeline nodes={[node]} window={window} pathFor={() => "Direction / Project / Group / Read evidence"} statusFor={() => status} onStatusChange={(_, next) => setStatus(next)} onDateChange={async (_, date) => setNode({ ...node, reference_date: date })} />;
+    }
+    const { container } = render(<Timeline />);
+    const card = container.querySelector(".plan-timeline-reference-card")!;
+    await user.click(card);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.dblClick(card);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.querySelectorAll("input")).toHaveLength(1);
+    await user.click(screen.getByRole("combobox", { name: "Read evidence审查状态" }));
+    expect(screen.getByRole("listbox").style.position).toBe("fixed");
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Read evidence审查状态" }));
+    await user.click(screen.getByRole("option", { name: "已完成" }));
+    expect(card).toHaveAttribute("data-review-state", "completed");
+    fireEvent.change(screen.getByLabelText("参考日期"), { target: { value: "2026-10-26" } });
+    expect(await screen.findByText("Read evidence")).toBeInTheDocument();
+    expect(container.querySelector('[data-date="2026-10-26"]')).toHaveTextContent("Read evidence");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Read evidence")).toHaveLength(1);
+  });
+  it("places each action only once and never creates an undated backlog", () => {
+    const node = makeNode("One action", { planned_start: "2026-10-22", planned_end: "2026-10-24", deadline: "2026-10-26" });
+    render(<PlanTimeline nodes={[node, makeNode("No date")]} window={window} />);
+    expect(screen.getAllByText("One action")).toHaveLength(1);
+    expect(screen.queryByRole("region", { name: "待排期行动" })).not.toBeInTheDocument();
+  });
   it("shows only action titles on cards and keeps dates only on the route", () => {
     const node = makeNode("title only", {
       planned_start: "2026-10-22",
@@ -21,8 +84,8 @@ describe("single planning route", () => {
     });
     const { container } = render(<PlanTimeline nodes={[node]} window={window} />);
     const card = container.querySelector(".plan-timeline-reference-card")!;
-    expect(card.textContent).toBe("title only");
-    expect(container.querySelectorAll(".plan-route-stop time")).toHaveLength(4);
+    expect(card.querySelector("strong")?.textContent).toBe("title only");
+    expect(container.querySelectorAll(".plan-route-stop time")).toHaveLength(3);
     expect(card.textContent).not.toContain("2026-10-22");
     expect(card.textContent).not.toContain("Synthetic project");
     expect(card.textContent).not.toContain("Detail that belongs outside the reference card");
@@ -36,11 +99,11 @@ describe("single planning route", () => {
     expect(shared.querySelectorAll(".plan-timeline-reference-card")).toHaveLength(2);
     expect(shared.querySelector(".plan-timeline-reference-card")).toHaveTextContent("early");
     expect(container.querySelector(".plan-route-rows")).not.toHaveTextContent("unscheduled");
-    expect(screen.getByText("unscheduled")).toBeInTheDocument();
+    expect(screen.queryByText("unscheduled")).not.toBeInTheDocument();
     expect(container.querySelectorAll(".plan-timeline-track")).toHaveLength(0);
   });
 
-  it("retains true range endpoints, end-only dates, deadlines and ongoing intervals", () => {
+  it("uses one reference anchor without cloning endpoints or changing source dates", () => {
     const nodes = [
       makeNode("range", { planned_start: "2026-10-22", planned_end: "2026-10-25" }),
       makeNode("end-only", { planned_end: "2026-10-23" }),
@@ -52,12 +115,11 @@ describe("single planning route", () => {
     ];
     const original = JSON.stringify(nodes);
     const { container } = render(<PlanTimeline nodes={nodes} window={window} />);
-    expect(screen.getAllByText("range")).toHaveLength(2);
+    expect(screen.getAllByText("range")).toHaveLength(1);
     expect(screen.getByText("end-only").closest(".plan-timeline-reference-card")).toHaveTextContent("end-only");
-    expect(screen.getByText("ongoing").closest(".plan-timeline-reference-card")).toHaveTextContent("ongoing");
-    expect(container.querySelector('[data-date="2026-10-21"] .plan-timeline-reference-card')).toHaveTextContent("ongoing");
-    expect(container.querySelector('[data-date="2026-10-26"]')).toHaveTextContent("deadline");
-    expect(screen.getByText("start-only").closest(".plan-timeline-reference-card")?.textContent).toBe("start-only");
+    expect(screen.queryByText("ongoing")).not.toBeInTheDocument();
+    expect(screen.queryByText("deadline")).not.toBeInTheDocument();
+    expect(screen.getByText("start-only").closest(".plan-timeline-reference-card")?.querySelector("strong")?.textContent).toBe("start-only");
     expect(screen.queryByText("outside")).not.toBeInTheDocument();
     expect(screen.queryByText("group")).not.toBeInTheDocument();
     expect(JSON.stringify(nodes)).toBe(original);
@@ -80,8 +142,8 @@ describe("single planning route", () => {
     expect(screen.getByText("保留原文")).toBeInTheDocument();
     expect(container.textContent?.replace("保留原文", "")).not.toMatch(/[\u3400-\u9fff]/);
     for (const element of container.querySelectorAll("[aria-label],[title]")) {
-      expect(element.getAttribute("aria-label") ?? "").not.toMatch(/[\u3400-\u9fff]/);
-      expect(element.getAttribute("title") ?? "").not.toMatch(/[\u3400-\u9fff]/);
+      expect(element.getAttribute("aria-label")?.replace("保留原文", "") ?? "").not.toMatch(/[\u3400-\u9fff]/);
+      expect(element.getAttribute("title")?.replace("保留原文", "") ?? "").not.toMatch(/[\u3400-\u9fff]/);
     }
   });
 

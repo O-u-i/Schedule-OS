@@ -82,7 +82,7 @@ export function layoutReferencePeriods(periods: ReferencePeriod[]) {
 
 export function buildReferenceWeek(constraints: FixedConstraint[], anchor: string, template: ReferenceTemplate = DEFAULT_REFERENCE_TEMPLATE, appointments: (ReferencePeriod & { date: string })[] = []): ReferenceDay[] {
   return weekRange(parseLocalDate(anchor)).days.map(date => {
-    const periods = [...fixedForDate(constraints, date), ...appointments.filter(item => item.date === date).map(item => ({ ...item }))];
+    const periods = fixedForDate(constraints, date);
     const wake = wakeForDay(constraints, date, template);
     const nextDate = toLocalDateKey(addDays(parseLocalDate(date), 1));
     const nextWake = wakeForDay(constraints, nextDate, template);
@@ -137,7 +137,8 @@ export function buildReferenceWeek(constraints: FixedConstraint[], anchor: strin
     if ((template.ballDays.includes(weekday) || hasOverride("ball")) && !isSuppressed("ball")) suggest("ball", "球类运动（可选）", template.exerciseStart, template.ballMinutes, wake + 60, onset);
     suggest("english", "背英语（1小时）", template.englishStart, 60, breakfastStart + 30, onset);
     if ((weekday === template.quizDay || hasOverride("weekend-quiz")) && !isSuppressed("weekend-quiz")) suggest("weekend-quiz", "周末小考（可调示例）", template.quizStart, template.quizMinutes, breakfastStart + 30, onset);
-    const layout = layoutReferencePeriods(periods);
+    // A moved one-off must not silently regenerate the user's routine. Show conflicts instead.
+    const layout = layoutReferencePeriods([...periods, ...appointments.filter(item => item.date === date)]);
     return { date, ...layout, earlyStart: wake < template.wake, unavailable, sleepMinutes: template.sleepMinutes, sleepLatencyMinutes: template.sleepLatencyMinutes, sleepStart: bedtime };
   });
 }

@@ -119,7 +119,11 @@ export function MonthCalendar({
               </button>
               {items.length + oneOffs.length > 0 && <span className="calendar-day__count"><span aria-hidden="true">{items.length + oneOffs.length}</span><span className="sr-only">{t("{count} 项安排", { count: items.length + oneOffs.length })}</span></span>}
               <div className="calendar-day__items">
-                {oneOffs.map(item => <button key={item.id} draggable className="schedule-chip schedule-chip--one-off" onDragStart={event => writeAgendaDrag(event.dataTransfer, item)} onClick={event => { event.stopPropagation(); onOpenRoutine?.(item); }} title={`${item.title} · ${referenceClock(item.startMinute ?? 0)}${item.endMinute == null ? ` · ${t("结束时间待定")}` : `–${referenceClock(item.endMinute)}`}`}><span className="schedule-chip__name">{item.title}</span><strong>{referenceClock(item.startMinute ?? 0)}</strong></button>)}
+                {oneOffs.map(item => {
+                  const time = item.startMinute == null ? t("时间待定") : referenceClock(item.startMinute);
+                  const duration = item.durationMinutes != null ? " · " + item.durationMinutes / 60 + " h" : item.endMinute == null ? " · " + t("结束时间待定") : "–" + referenceClock(item.endMinute);
+                  return <button key={item.id} draggable className="schedule-chip schedule-chip--one-off" onDragStart={event => writeAgendaDrag(event.dataTransfer, item)} onClick={event => { event.stopPropagation(); onOpenRoutine?.(item); }} title={item.title + " · " + time + duration}><span className="schedule-chip__name">{item.title}</span><strong>{time}</strong></button>;
+                })}
                 {items.slice(0, 6).map((schedule) => {
                   const checkin = schedule.recurrenceTrackingMode === "checkin";
                   const submitted = schedule.status === "submitted";

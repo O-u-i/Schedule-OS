@@ -1,5 +1,35 @@
 use super::*;
 #[test]
+fn reference_date_preview_and_save_preserve_execution_and_hard_dates() {
+    let mut db = database();
+    let (p, c) = package(&db, json!([project_op(), {
+        "entity":"node","action":"upsert","id":"reference",
+        "data":{"project_id":"p","title":"Synthetic reference","planned_start":"2026-10-21","deadline":"2026-11-30"}
+    }]));
+    apply_prepared(&mut db, &p, &c, true).unwrap();
+    let before = snapshot(&db, Path::new("synthetic-exchange")).unwrap();
+    let (mut p, _) = package(&db, json!([{"entity":"node","action":"upsert","id":"reference","data":{"reference_date":"2026-10-28"}}]));
+    p.package_id = "synthetic-reference-date".into();
+    let c = serde_json::to_string(&p).unwrap();
+    validate_package(&p).expect("reference date is a supported reference-only edit");
+    let preview = simulate_preview(&mut db, &p, &c, Path::new("synthetic-exchange")).unwrap();
+    assert!(preview.risks.is_empty());
+    assert_eq!(preview.candidate_snapshot.unwrap()["nodes"][0]["reference_date"], "2026-10-28");
+    assert_eq!(snapshot(&db, Path::new("synthetic-exchange")).unwrap()["nodes"], before["nodes"]);
+    apply_prepared(&mut db, &p, &c, false).unwrap();
+    let saved = snapshot(&db, Path::new("synthetic-exchange")).unwrap();
+    assert_eq!(saved["nodes"][0]["reference_date"], "2026-10-28");
+    assert_eq!(saved["nodes"][0]["planned_start"], "2026-10-21");
+    assert_eq!(saved["nodes"][0]["deadline"], "2026-11-30");
+    assert_eq!(saved["nodes"][0]["status"], "not_started");
+    assert_eq!(saved["projects"], before["projects"]);
+    assert!(saved["nodes"][0]["scheduled_date"].is_null());
+    assert!(saved["evidence"].as_array().unwrap().is_empty());
+    for value in [json!("2026-02-30"), json!(540), json!(true), json!("2026-1-2")] {
+        assert!(parse_package(&serde_json::to_vec(&json!({"protocol_version":1,"package_id":"invalid-ref","master_id":saved["master_id"],"base_revision":saved["revision"],"source":"manual","summary":"Synthetic invalid date","operations":[{"entity":"node","action":"upsert","id":"reference","data":{"reference_date":value}}]})).unwrap()).is_err());
+    }
+}
+#[test]
 fn legacy_flat_import_metadata_remains_readable_and_editable_without_losing_source() {
     let mut db = database();
     let (p, c) = package(&db, json!([project_op(), node_op("legacy-import", "task")]));

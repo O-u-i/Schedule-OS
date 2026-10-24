@@ -23,12 +23,13 @@ const PRE_V3_MIGRATION_FILE: &str = "personal-schedule-os.pre-v3.sqlite3";
 const PRE_V9_MIGRATION_FILE: &str = "personal-schedule-os.pre-v9.sqlite3";
 const PRE_V10_MIGRATION_FILE: &str = "personal-schedule-os.pre-v10.sqlite3";
 const PRE_V13_MIGRATION_FILE: &str = "personal-schedule-os.pre-v13.sqlite3";
+const PRE_V14_MIGRATION_FILE: &str = "personal-schedule-os.pre-v14.sqlite3";
 const PACKAGE_DATABASE_FILE: &str = "personal-schedule-os.sqlite3";
 const PACKAGE_MANIFEST_FILE: &str = "manifest.json";
 const PACKAGE_UI_STATE_FILE: &str = "ui-state.json";
 const PACKAGE_README_FILE: &str = "README.txt";
 const PACKAGE_FORMAT: &str = "personal-schedule-os-data-package";
-const PACKAGE_SCHEMA_VERSION: u64 = 13;
+const PACKAGE_SCHEMA_VERSION: u64 = 14;
 
 fn validate_restore_database(path: &Path) -> Result<u64, String> {
     let connection = Connection::open_with_flags(
@@ -88,6 +89,11 @@ fn validate_restore_database(path: &Path) -> Result<u64, String> {
             if let Some(column) = missing_required_column(&connection, table, required_columns)? {
                 return Err(format!("备份缺少作息数据列：{table}.{column}"));
             }
+        }
+    }
+    if version >= 14 {
+        if let Some(column) = missing_required_column(&connection, "agenda_items", &["duration_minutes"])? {
+            return Err(format!("备份缺少作息数据列：agenda_items.{column}"));
         }
     }
     Ok(version)
@@ -424,6 +430,21 @@ fn backup_before_v13_migration(app: &AppHandle) -> Result<(), String> {
     backup_v13_database(&database, &backup)
 }
 
+fn backup_before_v14_migration(app: &AppHandle) -> Result<(), String> {
+    let database = app_data_file(app, DATABASE_FILE)?;
+    let backup = app_data_file(app, PRE_V14_MIGRATION_FILE)?;
+    if !database.is_file() || backup.exists() { return Ok(()); }
+    let connection = Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .map_err(|error| format!("无法读取 v14 迁移前数据库：{error}"))?;
+    let version: u64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|error| format!("无法读取 v14 迁移前 schema：{error}"))?;
+    if version < 14 {
+        connection.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])
+            .map_err(|error| format!("创建 v14 一致安全副本失败：{error}"))?;
+    }
+    Ok(())
+}
+
 fn backup_v13_database(database: &Path, backup: &Path) -> Result<(), String> {
     if !database.is_file() || backup.exists() { return Ok(()); }
     let connection = Connection::open_with_flags(
@@ -699,6 +720,12 @@ pub fn run() {
             sql: normalized_migration_sql(include_str!("../migrations/0013_temporary_agenda.sql")),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 14,
+            description: "support_untimed_agenda_duration",
+            sql: normalized_migration_sql(include_str!("../migrations/0014_agenda_duration.sql")),
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()
@@ -710,6 +737,7 @@ pub fn run() {
                         .and_then(|_| backup_before_v9_migration(app))
                         .and_then(|_| backup_before_v10_migration(app))
                         .and_then(|_| backup_before_v13_migration(app))
+                        .and_then(|_| backup_before_v14_migration(app))
                         .and_then(|_| planning::backup_before_migration(app))
                         .map_err(|error| std::io::Error::other(error).into())
                 })
@@ -834,6 +862,32 @@ mod tests {
         assert!(validate_restore_database(&database).unwrap_err().contains("routine_checkins.scheduled_date"));
         connection.execute_batch("ALTER TABLE routine_checkins RENAME COLUMN date TO recorded_at; ALTER TABLE routine_checkins ADD COLUMN scheduled_date TEXT;").expect("complete check-in columns");
         assert_eq!(validate_restore_database(&database).expect("valid v13 package"), 13);
+        connection.execute_batch("PRAGMA user_version=14;").expect("claim v14 schema");
+        assert!(validate_restore_database(&database).unwrap_err().contains("agenda_items.duration_minutes"));
+        connection.execute_batch("ALTER TABLE agenda_items ADD COLUMN duration_minutes INTEGER;").expect("complete v14 columns");
+        assert_eq!(validate_restore_database(&database).expect("valid v14 package"), 14);
+    }
+
+    #[test]
+    fn dated_untimed_agenda_preserves_legacy_records_and_validates_half_hour_duration() {
+        let connection = Connection::open_in_memory().expect("in-memory agenda");
+        connection.execute_batch("CREATE TABLE planning_state(singleton INTEGER,revision INTEGER); INSERT INTO planning_state VALUES(1,0);").unwrap();
+        connection.execute_batch(include_str!("../migrations/0013_temporary_agenda.sql")).unwrap();
+        connection.execute("INSERT INTO agenda_items VALUES('legacy','Legacy','2026-10-22',1200,NULL,'scheduled','created','updated')", []).unwrap();
+        connection.execute_batch(include_str!("../migrations/0014_agenda_duration.sql")).expect("append-only migration");
+        let legacy: (Option<i64>, String, String) = connection.query_row("SELECT end_minute,created_at,updated_at FROM agenda_items WHERE id='legacy'", [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).unwrap();
+        assert_eq!(legacy, (None, "created".into(), "updated".into()));
+        assert_eq!(connection.query_row("SELECT revision FROM planning_state", [], |row| row.get::<_,i64>(0)).unwrap(), 1);
+        connection.execute("INSERT INTO agenda_items VALUES('video','Video','2026-10-27',NULL,NULL,'scheduled','created','updated',30)", []).unwrap();
+        let dated: (String, Option<i64>, i64) = connection.query_row("SELECT scheduled_date,start_minute,duration_minutes FROM agenda_items WHERE id='video'", [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).unwrap();
+        assert_eq!(dated, ("2026-10-27".into(), None, 30));
+        for invalid in [15,45,-30,1500] {
+            assert!(connection.execute("UPDATE agenda_items SET duration_minutes=?1 WHERE id='video'", [invalid]).is_err());
+        }
+        assert!(connection.execute("UPDATE agenda_items SET start_minute=1430,end_minute=1440 WHERE id='video'", []).is_err());
+        connection.execute("UPDATE agenda_items SET start_minute=540,end_minute=570 WHERE id='video'", []).unwrap();
+        assert_eq!(connection.query_row("SELECT revision FROM planning_state", [], |row| row.get::<_,i64>(0)).unwrap(), 3);
+        assert_eq!(connection.query_row("PRAGMA integrity_check", [], |row| row.get::<_,String>(0)).unwrap(), "ok");
     }
 
     #[test]

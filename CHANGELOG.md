@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.5.0 - 2026-10-25
+
+### Fixed
+- Moving temporary agenda items no longer regenerates unrelated weekly routine examples; overlaps stay visible.
+- Adopted and obsolete plan packages move into collapsed history without deleting files or replaying adoption.
+- Date-only temporary events keep their start unknown instead of displaying midnight.
+- Shared GlideSelect menus escape short-dialog clipping, hit actual option bounds and keep Escape local to the open menu.
+- Calendar and weekly reference keep temporary agenda panels compact on the right; reference views count visible actions instead of reporting zero execution items.
+
+### Changed
+- One shared one-time-event editor supports optional start times and half-hour duration increments; schema v14 preserves existing events.
+- Reference timeline cards use one editable reference date, valid date-zone drops, a two-field double-click editor and an accessible plan-path hint.
+- Reference status stays separate from actual progress; reference plans can be viewed together across all horizons.
+- Settings displays the actual build version.
+
 ## 2.4.0 - 2026-10-21
 
 ### Added

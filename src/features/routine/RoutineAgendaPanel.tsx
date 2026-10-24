@@ -6,6 +6,7 @@ import { agendaService } from "./agendaService";
 import { writeAgendaDrag } from "./agendaDrag";
 import { referenceClock } from "../planning/weeklyReferenceDomain";
 import { agendaLink } from "./agendaNavigation";
+import { AgendaEventEditor } from "./AgendaEventEditor";
 import "./routine-agenda.css";
 
 interface Props { startDate: string; endDate: string; selectedDate: string; scope?: "day" | "range"; openEventId?: string; onEventOpened?: () => void; onEventsChange?: (events: RoutineEvent[]) => void; showScheduledEvents?: boolean }
@@ -18,6 +19,7 @@ export function RoutineAgendaPanel({ startDate, endDate, selectedDate, scope = "
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [editor, setEditor] = useState<{ item?: RoutineEvent } | null>(null);
   const requestId = useRef(0);
   const alive = useRef(true);
   const rangeKey = `${startDate}/${endDate}/${selectedDate}`;
@@ -53,7 +55,7 @@ export function RoutineAgendaPanel({ startDate, endDate, selectedDate, scope = "
     setBusy(true); setError(""); setMessage("");
     let saved = false;
     try { await action(); saved = true; if (await reload()) { setMessage(t(success)); reset(); } }
-    catch (cause) { setError(saved ? t("已保存，但列表刷新失败；请重新打开页面核对，勿重复添加。") : cause instanceof Error ? cause.message : t("操作失败，请重试。")); }
+    catch (cause) { if (cause instanceof Error && cause.name === "AgendaSavedError") setPendingTitle(""); setError(saved ? t("已保存，但列表刷新失败；请重新打开页面核对，勿重复添加。") : cause instanceof Error ? cause.message : t("操作失败，请重试。")); }
     finally { setBusy(false); }
   };
   const createPending = (event: FormEvent) => {
@@ -73,10 +75,11 @@ export function RoutineAgendaPanel({ startDate, endDate, selectedDate, scope = "
     </header>
     {error && <p className="routine-agenda__error" role="alert">{t(error)}</p>}
     {message && <p className="routine-agenda__message" role="status">{message}</p>}
-    <div className="routine-agenda__compose"><form onSubmit={createPending}><label>{t("新建临时事项")}<input value={pendingTitle} onChange={event => setPendingTitle(event.target.value)} maxLength={500} required /></label><button type="submit" className="button button--primary" disabled={busy || !("__TAURI_INTERNALS__" in window)}>{t("添加")}</button></form></div>
+    <div className="routine-agenda__compose"><form onSubmit={createPending}><label>{t("新建临时事项")}<input value={pendingTitle} onChange={event => setPendingTitle(event.target.value)} maxLength={500} required /></label><button type="submit" className="button button--primary" disabled={busy || !("__TAURI_INTERNALS__" in window)}>{t("添加")}</button></form><button className="routine-agenda__schedule button" type="button" disabled={busy || !("__TAURI_INTERNALS__" in window)} onClick={() => setEditor({})}>{t("安排临时日程")}</button></div>
     <div className={`routine-agenda__columns${showScheduledEvents ? " has-scheduled" : ""}`}>
       <section aria-label={t("待排临时事项")}><h3>{t("待排临时事项")} <span>{pending.length}</span></h3>{pending.length === 0 ? <p className="routine-agenda__empty">{t("没有待排事项")}</p> : <ul>{pending.map(item => <li key={item.id}><button type="button" className="routine-agenda__event" draggable={!busy} aria-label={item.title} title={t("拖到日历日期默认 09:00；周参考按半小时定位")} onDragStart={event => writeAgendaDrag(event.dataTransfer, item)}><strong>{item.title}</strong></button></li>)}</ul>}</section>
-      {showScheduledEvents && <section aria-label={t("对应日期的临时日程")}><h3>{t("对应日期的临时日程")} <span>{visibleEvents.length}</span></h3>{visibleEvents.length === 0 ? <p className="routine-agenda__empty">{t("所选时间范围内没有临时日程")}</p> : <ul>{visibleEvents.map(item => <li key={item.id}><button id={`routine-event-${item.id}`} type="button" draggable={scope !== "day"} className="routine-agenda__event" onDragStart={event => writeAgendaDrag(event.dataTransfer, item)}><strong>{item.title}</strong><span>{item.scheduledDate} {referenceClock(item.startMinute ?? 0)}{item.endMinute == null ? ` · ${t("结束时间待定")}` : `–${referenceClock(item.endMinute)}`}</span></button><a className="routine-agenda__link" href={agendaLink(scope === "day" ? "weekly" : "calendar", item.scheduledDate!, item.id)}>{t(scope === "day" ? "在周参考中查看" : "在日历中查看")}</a><button className="routine-agenda__cancel" type="button" disabled={busy} onClick={() => void run(() => agendaService.cancel(item.id, item.updatedAt), "临时日程已取消并保留记录。")}>{t("取消临时日程")}</button></li>)}</ul>}</section>}
+      {showScheduledEvents && <section aria-label={t("对应日期的临时日程")}><h3>{t("对应日期的临时日程")} <span>{visibleEvents.length}</span></h3>{visibleEvents.length === 0 ? <p className="routine-agenda__empty">{t("所选时间范围内没有临时日程")}</p> : <ul>{visibleEvents.map(item => <li key={item.id}><button id={`routine-event-${item.id}`} type="button" draggable={scope !== "day"} className="routine-agenda__event" onDoubleClick={() => setEditor({ item })} onDragStart={event => writeAgendaDrag(event.dataTransfer, item)}><strong>{item.title}</strong><span>{item.scheduledDate} {item.startMinute == null ? t("时间待定") : referenceClock(item.startMinute)}{item.durationMinutes != null ? ` · ${item.durationMinutes / 60} h` : item.endMinute == null ? ` · ${t("结束时间待定")}` : `–${referenceClock(item.endMinute)}`}</span></button><a className="routine-agenda__link" href={agendaLink(scope === "day" ? "weekly" : "calendar", item.scheduledDate!, item.id)}>{t(scope === "day" ? "在周参考中查看" : "在日历中查看")}</a><button className="routine-agenda__cancel" type="button" disabled={busy} onClick={() => void run(() => agendaService.cancel(item.id, item.updatedAt), "临时日程已取消并保留记录。")}>{t("取消临时日程")}</button></li>)}</ul>}</section>}
     </div>
+    {editor && <AgendaEventEditor item={editor.item} date={selectedDate} onClose={() => setEditor(null)} />}
   </section>;
 }

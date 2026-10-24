@@ -14,6 +14,7 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
 const APPOINTMENT_START: &str = "appointment_start_minute";
+const REFERENCE_DATE: &str = "reference_date";
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct PlanPackage {
@@ -193,6 +194,8 @@ fn plan_row(mut value: Value, entity: &str) -> Result<Value, String> {
                 data.insert("metadata_warning".into(), json!(warning));
             }
         }
+        let reference = node_metadata(data).ok().and_then(|metadata| metadata.get(REFERENCE_DATE).cloned()).filter(|value| value.as_str().is_some_and(date_valid)).unwrap_or(Value::Null);
+        data.insert(REFERENCE_DATE.into(), reference);
     }
     Ok(value)
 }
@@ -308,6 +311,7 @@ fn validate_package(p: &PlanPackage) -> Result<(), String> {
         }
         for k in [
             "planned_start",
+            REFERENCE_DATE,
             "planned_end",
             "hard_deadline",
             "deadline",
@@ -391,6 +395,7 @@ fn spec(entity: &str) -> Result<(&'static str, &'static str, &'static [&'static 
                 "include_in_progress",
                 "is_optional",
                 "appointment_start_minute",
+                REFERENCE_DATE,
             ],
         ),
         "commitment" => (
@@ -677,6 +682,13 @@ fn merge_op(
             }
             data.insert("metadata".into(), json!(serde_json::to_string(&metadata).map_err(err)?));
         }
+        let reference = data.remove(REFERENCE_DATE);
+        if let Some(reference) = reference {
+            let mut metadata = node_metadata(&data)?;
+            if reference.is_null() { metadata.remove(REFERENCE_DATE); }
+            else { metadata.insert(REFERENCE_DATE.into(), reference); }
+            data.insert("metadata".into(), json!(serde_json::to_string(&metadata).map_err(err)?));
+        }
     }
     for k in [
         "hard_deadline",
@@ -742,7 +754,7 @@ fn merge_op(
         keys.retain(|k| k != key && k != "created_at"); // Preserve every unspecified historical/layout field.
         keys.retain(|k| {
             op.data.contains_key(k)
-                || (op.entity == "node" && k == "metadata" && op.data.contains_key(APPOINTMENT_START))
+                || (op.entity == "node" && k == "metadata" && (op.data.contains_key(APPOINTMENT_START) || op.data.contains_key(REFERENCE_DATE)))
                 || k == "updated_at"
                 || (op.entity == "node"
                     && k == "include_in_progress"
@@ -1224,7 +1236,7 @@ pub fn handle_plan_request(
                         continue;
                     }
                     let parsed = package_path(&exchange, &name).and_then(|p| read_package_file(&p));
-                    match parsed{Ok((p,_))=>packages.push(json!({"name":name,"valid":true,"error":null,"package_id":p.package_id,"summary":p.summary,"already_applied":package_applied(&db,&p.package_id)?})),Err(e)=>packages.push(json!({"name":name,"valid":false,"error":e,"package_id":null,"summary":null,"already_applied":false}))}
+                    match parsed{Ok((p,_))=>packages.push(json!({"name":name,"valid":true,"error":null,"package_id":p.package_id,"summary":p.summary,"master_id":p.master_id,"base_revision":p.base_revision,"already_applied":package_applied(&db,&p.package_id)?})),Err(e)=>packages.push(json!({"name":name,"valid":false,"error":e,"package_id":null,"summary":null,"already_applied":false}))}
                 },
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
                 Err(error) => return Err(err(error)),

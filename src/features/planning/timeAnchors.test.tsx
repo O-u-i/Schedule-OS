@@ -47,8 +47,9 @@ describe("start-only appointments", () => {
       expect(screen.queryByText(/09:00|14:00|结束时间待定/)).not.toBeInTheDocument();
     } else if (view === "timeline") {
       const cards = Array.from(document.querySelectorAll(".plan-timeline-reference-card"));
-      expect(cards.map(card => card.textContent)).toEqual(["early", "late"]);
+      expect(cards.map(card => card.querySelector("strong")?.textContent)).toEqual(["early", "late"]);
       expect(cards.some(card => /2026-10-19|09:00|14:00/.test(card.textContent ?? ""))).toBe(false);
+      expect(cards[0].querySelector(".plan-path-hint")).toHaveAttribute("title", "demo goal / demo / early");
     } else {
       expect(screen.getAllByText(/09:00/).length).toBeGreaterThan(0);
       expect(screen.getAllByText(/14:00/).length).toBeGreaterThan(0);

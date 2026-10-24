@@ -107,6 +107,15 @@ describe("MonthCalendar drag feedback", () => {
     expect(container.querySelector('[data-schedule-date="2026-07-27"]')).toBeInTheDocument();
   });
 
+  it("shows a date-only half-hour event without inventing midnight", () => {
+    const item: RoutineEvent = { id: "filming", title: "Synthetic filming", scheduledDate: "2026-07-27", startMinute: null, endMinute: null, durationMinutes: 30, status: "scheduled", updatedAt: "v1" };
+    render(<MonthCalendar range={monthGrid(new Date(2026, 6, 15))} byDate={new Map()} selectedDate="2026-07-27" onSelectDate={vi.fn()} onOpenSchedule={vi.fn()} dragging={false} pointerOverDate="" dropPulseDate="" animated={false} routineEvents={[item]} />);
+    const card = screen.getByRole("button", { name: /Synthetic filming/ });
+    expect(card).toHaveTextContent("时间待定");
+    expect(card).toHaveAttribute("title", "Synthetic filming · 时间待定 · 0.5 h");
+    expect(card).not.toHaveTextContent("00:00");
+  });
+
   it("shows six schedules and summarizes the seventh", () => {
     const range = monthGrid(new Date(2026, 6, 15));
     const onOpenSchedule = vi.fn();

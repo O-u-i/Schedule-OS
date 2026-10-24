@@ -1,4 +1,4 @@
-import { Children, isValidElement, useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { Children, isValidElement, useEffect, useLayoutEffect, useId, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from "react";
 import "./glide-select.css";
 
 export interface GlideOption { value: string; label: string; disabled?: boolean; }
@@ -30,6 +30,7 @@ export function GlideSelect({ options: suppliedOptions, children, value, default
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const [side, setSide] = useState<"top" | "bottom">("bottom");
+  const [menuPosition, setMenuPosition] = useState<CSSProperties>({ position: "fixed" });
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const native = useRef<HTMLSelectElement>(null);
@@ -48,12 +49,21 @@ export function GlideSelect({ options: suppliedOptions, children, value, default
     return () => document.removeEventListener("pointerdown", close, true);
   }, [open]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
-    const rect = root.current?.getBoundingClientRect();
-    const menuHeight = list.current?.offsetHeight ?? Math.min(options.length * 31 + 8, window.innerHeight - 16);
-    if (rect && rect.bottom + menuHeight + 6 > window.innerHeight && rect.top > menuHeight + 6) setSide("top");
-    else setSide("bottom");
+    const place = () => {
+      const rect = root.current?.getBoundingClientRect();
+      if (!rect) return;
+      const menuHeight = list.current?.offsetHeight ?? 0;
+      const above = rect.bottom + menuHeight + 6 > window.innerHeight && rect.top > window.innerHeight - rect.bottom;
+      setSide(above ? "top" : "bottom");
+      setMenuPosition({ position: "fixed", left: Math.max(8, Math.min(rect.left, window.innerWidth - Math.max(rect.width, 126) - 8)), top: above ? Math.max(8, rect.top - menuHeight - 6) : rect.bottom + 6, bottom: "auto", width: Math.max(rect.width, 126), maxHeight: Math.max(32, (above ? rect.top : window.innerHeight - rect.bottom) - 14) });
+    };
+    place();
+    const scroll = (event: Event) => { if (!list.current?.contains(event.target as Node)) place(); };
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", scroll, true);
+    return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", scroll, true); };
   }, [open, options.length]);
 
   const nextEnabled = (from: number, direction: 1 | -1) => {
@@ -81,10 +91,8 @@ export function GlideSelect({ options: suppliedOptions, children, value, default
     setOpen(true);
   };
   const indexAt = (clientY: number) => {
-    const rect = list.current?.getBoundingClientRect();
-    if (!rect || clientY < rect.top + 4 || clientY > rect.bottom - 4) return -1;
-    const index = Math.floor((clientY - rect.top - 4) / 31);
-    return index >= 0 && index < options.length && !options[index].disabled ? index : -1;
+    const items = Array.from(list.current?.querySelectorAll<HTMLElement>("[role=option]") ?? []);
+    return items.findIndex((item, index) => { const rect = item.getBoundingClientRect(); return clientY >= rect.top && clientY < rect.bottom && !options[index].disabled; });
   };
   const keyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (!open) {
@@ -106,6 +114,7 @@ export function GlideSelect({ options: suppliedOptions, children, value, default
       choose(position);
     } else if (event.key === "Escape") {
       event.preventDefault();
+      event.stopPropagation();
       setOpen(false);
     } else if (event.key === "Tab") {
       setOpen(false);
@@ -124,7 +133,7 @@ export function GlideSelect({ options: suppliedOptions, children, value, default
     <select ref={native} name={name} required={required} disabled={disabled} tabIndex={-1} aria-hidden="true" className="glide-select__native" value={selectedValue} onChange={() => {}} onInvalid={(event) => { event.preventDefault(); trigger.current?.focus(); openMenu(current); }}>
       {options.map((item) => <option key={item.value} value={item.value} disabled={item.disabled}>{item.label}</option>)}
     </select>
-    {open && <div ref={list} id={listId} className="glide-select__menu" role="listbox" aria-label={accessibleName} data-side={side}
+    {open && <div ref={list} id={listId} className="glide-select__menu" role="listbox" aria-label={accessibleName} data-side={side} style={menuPosition}
       onPointerMove={(event) => { if (event.pointerType === "mouse" && scrubbing.current === null) setActive(indexAt(event.clientY)); }}
       onPointerLeave={() => { if (scrubbing.current === null) setActive(-1); }}
       onPointerDown={(event) => { if (event.button !== 0) return; try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer capture is optional */ } scrubbing.current = event.pointerId; setActive(indexAt(event.clientY)); }}

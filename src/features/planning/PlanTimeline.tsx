@@ -1,14 +1,18 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { useI18n } from "../../shared/i18n";
 import type { PlanNode } from "./types";
-import { comparePlanNodes, type DateWindow } from "./viewDomain";
+import { comparePlanNodes, referenceTitle, type DateWindow } from "./viewDomain";
+import { ReferenceStatusControl, type ReferenceStatus } from "./ReferenceStatusControl";
+import { PlanDialog } from "./PlanEditor";
+import { toErrorMessage } from "../../shared/errors";
+import { parseLocalDate } from "../../shared/dates";
+import { scheduleDateAtPoint } from "../schedule/useProjectPointerDrag";
 import "./plan-timeline.css";
 
 type Stop = { date: string; nodes: PlanNode[] };
 
 function routeStops(nodes: PlanNode[], window: DateWindow) {
   const stops = new Map<string, PlanNode[]>([[window.start, []], [window.end, []]]);
-  const undated: PlanNode[] = [];
   const add = (date: string | null, node: PlanNode) => {
     if (!date || date < window.start || date > window.end) return;
     const existing = stops.get(date) ?? [];
@@ -16,25 +20,33 @@ function routeStops(nodes: PlanNode[], window: DateWindow) {
     stops.set(date, existing);
   };
   for (const node of nodes.filter(item => item.node_type !== "container").slice().sort(comparePlanNodes)) {
-    const first = node.planned_start ?? node.scheduled_date ?? node.deadline ?? node.planned_end;
-    if (!first) { undated.push(node); continue; }
-    if (node.planned_start) add(node.planned_start, node);
-    if (node.planned_end) add(node.planned_end, node);
-    if (node.scheduled_date) add(node.scheduled_date, node);
-    if (node.deadline) add(node.deadline, node);
-    // A viewing boundary is not a new start date: retain the true endpoints.
-    const intervalEnd = node.planned_end ?? node.deadline;
-    if (node.planned_start && node.planned_start < window.start && intervalEnd && intervalEnd >= window.start) add(window.start, node);
+    add(node.reference_date ?? node.planned_start ?? node.scheduled_date ?? node.deadline ?? node.planned_end, node);
   }
-  return { stops: Array.from(stops, ([date, stopNodes]): Stop => ({ date, nodes: stopNodes.sort(comparePlanNodes) })).sort((a, b) => a.date.localeCompare(b.date)), undated };
+  return Array.from(stops, ([date, stopNodes]): Stop => ({ date, nodes: stopNodes.sort(comparePlanNodes) })).sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export function PlanTimeline({ nodes, window }: { nodes: PlanNode[]; window: DateWindow }) {
+interface Props {
+  nodes: PlanNode[]; window: DateWindow;
+  statusFor?: (node: PlanNode) => ReferenceStatus;
+  onStatusChange?: (node: PlanNode, value: ReferenceStatus) => void;
+  onDateChange?: (node: PlanNode, date: string) => Promise<void>;
+  pathFor?: (node: PlanNode) => string;
+  busy?: boolean;
+}
+
+export function PlanTimeline({ nodes, window, statusFor = () => "unseen", onStatusChange, onDateChange, pathFor = node => node.title, busy = false }: Props) {
   const { t } = useI18n();
   const frame = useRef<HTMLDivElement>(null);
   const [columns, setColumns] = useState(4);
   const [line, setLine] = useState({ path: "", width: 1, height: 1 });
-  const { stops, undated } = useMemo(() => routeStops(nodes, window), [nodes, window]);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [dragging, setDragging] = useState({ id: "", date: "" });
+  const dragCleanup = useRef(() => {});
+  useEffect(() => () => dragCleanup.current(), []);
+  const edited = nodes.find(node => node.id === editing);
+  const stops = useMemo(() => routeStops(nodes, window), [nodes, window]);
   const rows = Array.from({ length: Math.ceil(stops.length / columns) }, (_, i) => stops.slice(i * columns, (i + 1) * columns));
   useLayoutEffect(() => {
     const element = frame.current;
@@ -64,17 +76,61 @@ export function PlanTimeline({ nodes, window }: { nodes: PlanNode[]; window: Dat
     globalThis.window.addEventListener("resize", measure);
     return () => { observer?.disconnect(); globalThis.window.removeEventListener("resize", measure); };
   }, [columns, stops]);
-  const card = (node: PlanNode) => <div className="plan-timeline-reference-card"><strong>{node.title}</strong></div>;
+  const moveDate = async (node: PlanNode, date: string) => {
+    if (!onDateChange || !date || saving || busy) return;
+    setError("");
+    try { parseLocalDate(date); setSaving(true); await onDateChange(node, date); setEditing(null); }
+    catch (cause) { setError(toErrorMessage(cause)); }
+    finally { setSaving(false); }
+  };
+  const open = (node: PlanNode) => { if (!busy && !saving) { setError(""); setEditing(node.id); } };
+  const startDrag = (node: PlanNode, event: ReactPointerEvent<HTMLElement>) => {
+    if (!onDateChange || busy || saving || event.button !== 0 || (event.target as HTMLElement).closest(".plan-path-hint")) return;
+    dragCleanup.current();
+    const { pointerId, clientX, clientY } = event;
+    let active = false;
+    const dropDate = (x: number, y: number) => {
+      const hit = document.elementFromPoint(x, y);
+      return hit && frame.current?.contains(hit) ? scheduleDateAtPoint(x, y) : "";
+    };
+    const cleanup = () => {
+      globalThis.window.removeEventListener("pointermove", move);
+      globalThis.window.removeEventListener("pointerup", finish);
+      globalThis.window.removeEventListener("pointercancel", cancel);
+      globalThis.window.removeEventListener("keydown", escape);
+      dragCleanup.current = () => {};
+    };
+    const move = (next: PointerEvent) => {
+      if (next.pointerId !== pointerId || !active && Math.hypot(next.clientX - clientX, next.clientY - clientY) < 5) return;
+      active = true; next.preventDefault();
+      setDragging({ id: node.id, date: dropDate(next.clientX, next.clientY) });
+    };
+    const finish = (next: PointerEvent) => {
+      if (next.pointerId !== pointerId) return;
+      const date = active ? dropDate(next.clientX, next.clientY) : "";
+      cleanup(); setDragging({ id: "", date: "" });
+      if (date && date !== (node.reference_date ?? node.planned_start ?? node.scheduled_date ?? node.deadline ?? node.planned_end)) void moveDate(node, date);
+    };
+    const cancel = () => { cleanup(); setDragging({ id: "", date: "" }); };
+    const escape = (next: KeyboardEvent) => { if (next.key === "Escape") cancel(); };
+    globalThis.window.addEventListener("pointermove", move, { passive: false });
+    globalThis.window.addEventListener("pointerup", finish);
+    globalThis.window.addEventListener("pointercancel", cancel);
+    globalThis.window.addEventListener("keydown", escape);
+    dragCleanup.current = cleanup;
+  };
+  const card = (node: PlanNode) => <div role="button" tabIndex={0} aria-label={node.title} className={`plan-timeline-reference-card${dragging.id === node.id ? " is-dragging" : ""}`} data-review-state={statusFor(node)} onPointerDown={event => startDrag(node, event)} onDoubleClick={() => open(node)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(node); } }}><strong>{referenceTitle(node.title)}</strong><span className="plan-path-hint" tabIndex={0} title={pathFor(node)} data-path={pathFor(node)} aria-label={pathFor(node)} onDoubleClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>?</span></div>;
   return <section className="plan-route" aria-label={t("连续时间轴")}>
     <p className="plan-route-caption">{t("沿一条线查看先后；空间不足时自动折行。节点间距不代表时长。")}</p>
     <div className="plan-route-frame" ref={frame} style={{ "--route-columns": columns } as CSSProperties}>
       <svg className="plan-route-line" viewBox={"0 0 " + line.width + " " + line.height} preserveAspectRatio="none" aria-hidden="true"><path d={line.path} /></svg>
-      <div className="plan-route-rows">{rows.map((row, index) => <ol className={"plan-route-row" + (index % 2 ? " is-return" : "")} key={row[0].date} aria-label={t("时间轴第 {number} 行", { number: index + 1 })}>{row.map(stop => <li className="plan-route-stop" key={stop.date} data-date={stop.date}>
+      <div className="plan-route-rows">{rows.map((row, index) => <ol className={"plan-route-row" + (index % 2 ? " is-return" : "")} key={row[0].date} aria-label={t("时间轴第 {number} 行", { number: index + 1 })}>{row.map(stop => <li className={`plan-route-stop${dragging.date === stop.date ? " is-drop-target" : ""}`} key={stop.date} data-date={stop.date} data-schedule-date={stop.date}>
         <span className="plan-route-dot" aria-hidden="true" /><time dateTime={stop.date}>{stop.date}</time>
         {stop.nodes.length ? <div className="plan-route-actions">{stop.nodes.map(node => <div key={node.id}>{card(node)}</div>)}</div> : <span className="plan-route-boundary">{t(stop.date === window.start ? "观察起点" : "观察终点")}</span>}
       </li>)}</ol>)}</div>
     </div>
     {!stops.some(stop => stop.nodes.length) && <div className="plan-route-empty"><p>{t("这个窗口内还没有明确区间。")}</p><span>{t("不确定的方向可以先保留在大纲，不需要制造精确日期。")}</span></div>}
-    {undated.length > 0 && <section className="plan-route-undated" aria-label={t("待排期行动")}><h3>{t("待排期行动")}<span>{undated.length}</span></h3><p>{t("这些行动没有确定日期，未放入时间轴。")}</p><div>{undated.map(node => <div key={node.id}>{card(node)}</div>)}</div></section>}
+    {!edited && error && <p role="alert" className="plan-inline-error">{t(error)}</p>}
+    {edited && <PlanDialog title={edited.title} onClose={() => !saving && setEditing(null)}><div className="plan-timeline-editor"><ReferenceStatusControl name={edited.title} value={statusFor(edited)} onChange={value => onStatusChange?.(edited, value)} /><label>{t("参考日期")}<input type="date" required disabled={busy || saving || !onDateChange} value={edited.reference_date ?? edited.planned_start ?? edited.scheduled_date ?? edited.deadline ?? edited.planned_end ?? ""} onChange={event => void moveDate(edited, event.target.value)} /></label>{error && <p role="alert" className="plan-inline-error">{t(error)}</p>}</div></PlanDialog>}
   </section>;
 }
