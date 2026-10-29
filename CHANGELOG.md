@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.6.0 - 2026-10-29
+
+### Added
+- Read-only Markdown outline with theme cards, project details and expandable stages.
+- Independent, version-bound reference schedule for the timeline and upcoming priorities.
+- Local outline compiler, safe Markdown rendering and last-successful-content fallback.
+
+### Changed
+- Reference pages no longer modify actual check-ins, project archives or reference dates; execution remains in the calendar and project workspace.
+- Reference review marks are isolated by source and remain separate from actual progress.
+
+### Fixed
+- Planning view tests no longer depend on a fixed current date.
+
 ## 2.5.0 - 2026-10-25
 
 ### Fixed

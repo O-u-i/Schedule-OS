@@ -47,7 +47,7 @@ describe("safe application startup", () => {
     expect(screen.getByRole("combobox", { name: "Interface language" })).toHaveTextContent("English");
     expect(screen.getByRole("navigation", { name: "Main navigation" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Projects & canvas" })).toHaveAttribute("href", "/work-trees");
-    expect(screen.getByRole("link", { name: "Today / This week" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Upcoming priorities" })).toHaveAttribute("href", "/");
     expect(screen.getByRole("link", { name: "Weekly routine reference" })).toHaveAttribute("href", "/weekly");
     expect(screen.getByRole("link", { name: "Calendar & check-ins" })).toHaveAttribute("href", "/calendar");
     expect(autostartService.setEnabled).not.toHaveBeenCalled();

@@ -7,7 +7,7 @@ import { PlanDataSettings } from "./PlanDataSettings";
 import { planService } from "./planService";
 import type { PlanNode, PlanSnapshot } from "./types";
 import { I18nProvider } from "../../shared/i18n";
-import { todayKey } from "../../shared/dates";
+import { addDays, todayKey, toLocalDateKey } from "../../shared/dates";
 
 const folderCatalogMock = vi.hoisted(() => ({ value: { folders: [] as { id: string; name: string }[], projectFolderIds: {} as Record<string, string> } }));
 const workTreeMock = vi.hoisted(() => ({ load: vi.fn(), updateNode: vi.fn() }));
@@ -63,7 +63,7 @@ describe("planning workbench user paths", () => {
     const snapshot = structuredClone(initial);
     snapshot.goals = [{ id: "g", title: "Direction", status: "draft" } as PlanSnapshot["goals"][number]];
     snapshot.projects = [{ id: "p", name: "Project", goal_id: "g", archived_at: null } as PlanSnapshot["projects"][number]];
-    snapshot.nodes = ["2026-10-21", "2026-10-28", "2027-01-10"].map((date, index) => ({ id: `n${index}`, project_id: "p", tree_id: "tree", parent_id: null, title: `Plan ${index}`, description: "", reference_date: date, node_type: "task", status: "not_started" } as PlanNode));
+    snapshot.nodes = [-7, 0, 60].map((offset, index) => ({ id: `n${index}`, project_id: "p", tree_id: "tree", parent_id: null, title: `Plan ${index}`, description: "", reference_date: toLocalDateKey(addDays(new Date(), offset)), node_type: "task", status: "not_started" } as PlanNode));
     vi.mocked(planService.read).mockResolvedValue(snapshot);
     setup("timeline");
     expect(await screen.findByRole("button", { name: "Plan 0" })).toBeVisible();

@@ -4,6 +4,7 @@ import { createHashRouter, createRoutesFromElements, Navigate, Route, RouterProv
 import { SchedulePage } from "../features/schedule/SchedulePage";
 import { SettingsPage } from "../features/settings/SettingsPage";
 import { PlanningPage } from "../features/planning/PlanningPage";
+import { ReferencePage } from "../features/reference/ReferencePage";
 import { AppShell } from "./AppShell";
 import { ErrorBoundary, FatalError } from "./ErrorBoundary";
 
@@ -26,9 +27,10 @@ function EditorLoading({ folder = false }: { folder?: boolean }) {
 export function App() {
   const [router] = useState(() => createHashRouter(createRoutesFromElements(
           <Route element={<AppShell />} errorElement={<FatalError />}>
-            <Route index element={<PlanningPage />} />
-            <Route path="plan" element={<PlanningPage view="outline" />} />
-            <Route path="timeline" element={<PlanningPage view="timeline" />} />
+            <Route index element={<ReferencePage view="focus" />} />
+            <Route path="plan" element={<ReferencePage view="outline" />} />
+            <Route path="plan/:themeId" element={<ReferencePage view="outline" />} />
+            <Route path="timeline" element={<ReferencePage view="timeline" />} />
             <Route path="weekly" element={<PlanningPage view="weekly" />} />
             <Route path="calendar" element={<SchedulePage />} />
             <Route path="work-trees" element={<Suspense fallback={<EditorLoading />}><WorkTreePage /></Suspense>} />

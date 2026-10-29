@@ -1,5 +1,7 @@
 use std::ffi::OsString;
 mod planning;
+mod reference;
+pub use reference::run_cli as run_reference_cli;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -759,6 +761,7 @@ pub fn run() {
         ))
         .invoke_handler(tauri::generate_handler![
             planning::handle_plan_request,
+            reference::handle_reference_request,
             set_interface_locale,
             show_main_window,
             show_widget_window,

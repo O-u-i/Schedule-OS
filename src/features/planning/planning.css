@@ -18,6 +18,7 @@
 .app-shell--maker .sidebar__widget-button:hover { background:var(--plan-soft); color:var(--plan-ink); }
 .app-shell--maker .sidebar__footer { color:var(--plan-muted); font-size:12px; padding-top:18px; }
 .language-picker { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:14px; color:var(--plan-muted); font-size:12px; }
+.language-picker__label { flex:none; white-space:nowrap; }
 .language-picker select { min-height:36px; max-width:125px; padding:6px 8px; color:var(--plan-ink); background:var(--plan-panel); border:1px solid var(--plan-line); border-radius:6px; font:inherit; }
 .language-picker select:focus-visible { outline:3px solid var(--plan-blue); outline-offset:3px; }
 .sidebar__footer i { display:inline-block; width:5px; height:5px; background:var(--plan-green); border-radius:50%; margin-right:6px; vertical-align:middle; }
@@ -285,7 +286,7 @@
   .plan-button--primary { color:#202d1d; }
   .plan-button--primary:hover { color:white; }
 }
-@media (max-width:1200px) { .plan-content-grid:not(.plan-content-grid--wide) { grid-template-columns:minmax(0,1fr) 260px; gap:24px; } .app-shell.app-shell--maker { grid-template-columns:190px minmax(0,1fr); } .app-shell--maker .main-content { padding:28px 24px; } .plan-window-bar > p { display:none; } }
+@media (max-width:1200px) { .plan-content-grid:not(.plan-content-grid--wide) { grid-template-columns:minmax(0,1fr) 260px; gap:24px; } .app-shell.app-shell--maker { grid-template-columns:190px minmax(0,1fr); } .app-shell--maker .brand__mark { width:42px; height:42px; } .app-shell--maker .brand__mark img { width:42px; height:42px; } .app-shell--maker .main-content { padding:28px 24px; } .plan-window-bar > p { display:none; } }
 @media (max-width:1000px) { .plan-content-grid,.plan-content-grid:not(.plan-content-grid--wide) { grid-template-columns:1fr; } .plan-context-column { grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; } .plan-exchange { grid-column:1/-1; } .plan-page-header { align-items:start; } .plan-header-actions { flex-wrap:nowrap; } .plan-action-title small { font-size:11px; } }
 @media (max-width:760px) {
   .app-shell.app-shell--maker { display:block; }

@@ -14,15 +14,20 @@ This project license does not replace the licenses of dependencies. No private w
 | @xyflow/react | 12.11.2 | MIT |
 | react | 19.2.8 | MIT |
 | react-dom | 19.2.8 | MIT |
+| react-markdown | 10.1.0 | MIT |
 | react-router-dom | 7.18.1 | MIT |
+| remark-gfm | 4.0.1 | MIT |
 
 ## Direct Rust dependencies (including build tooling)
 
 | Dependency | Locked version | Declared license |
 | --- | --- | --- |
+| chrono | 0.4.45 | MIT OR Apache-2.0 |
+| pulldown-cmark | 0.13.5 | MIT |
 | rusqlite | 0.32.1 | MIT |
 | serde | 1.0.229 | MIT OR Apache-2.0 |
 | serde_json | 1.0.151 | MIT OR Apache-2.0 |
+| sha2 | 0.10.9 | MIT OR Apache-2.0 |
 | tauri | 2.11.5 | Apache-2.0 OR MIT |
 | tauri-build | 2.6.3 | Apache-2.0 OR MIT |
 | tauri-plugin-autostart | 2.5.1 | Apache-2.0 OR MIT |
@@ -34,7 +39,7 @@ This project license does not replace the licenses of dependencies. No private w
 
 ## Distribution boundary
 
-The tables are direct-dependency metadata, not a complete transitive license audit. Exact versions and dependency trees are in package-lock.json and src-tauri/Cargo.lock. Before distributing binaries, preserve applicable copyright/license files for bundled dependencies, transitive libraries and platform components (including SQLite/WebView2). Development tools retain their own licenses as recorded in their packages. No new dependency was added by this planning reset.
+The tables are direct-dependency metadata, not a complete transitive license audit. Exact versions and dependency trees are in package-lock.json and src-tauri/Cargo.lock. Before distributing binaries, preserve applicable copyright/license files for bundled dependencies, transitive libraries and platform components (including SQLite/WebView2). Development tools retain their own licenses as recorded in their packages. This reset adds the MIT-licensed `react-markdown` and `remark-gfm` packages for safe Markdown rendering.
 
 ## Logo artwork / 标志图稿
 

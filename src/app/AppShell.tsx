@@ -9,7 +9,7 @@ import { GlideSelect } from "../shared/components/GlideSelect";
 const NAVIGATION = [
   { to: "/calendar", label: "日历与打卡", icon: "M4 5h16v15H4z M8 3v4 M16 3v4 M4 10h16", end: false },
   { to: "/weekly", label: "每周作息参考", icon: "M3 5h18v15H3z M3 10h18 M8 10v10 M13 10v10 M18 10v10 M7 3v4 M17 3v4", end: false },
-  { to: "/", label: "今日 / 本周", icon: "M5 4h14v16H5z M8 2v4 M16 2v4 M8 10h8 M8 14h5", end: true },
+  { to: "/", label: "近期重点", icon: "M5 4h14v16H5z M8 2v4 M16 2v4 M8 10h8 M8 14h5", end: true },
   { to: "/timeline", label: "时间线", icon: "M5 3v18 M5 6h13 M5 12h9 M5 18h15", end: false },
   { to: "/plan", label: "目标大纲", icon: "M4 5h4 M11 5h9 M4 12h4 M11 12h9 M4 19h4 M11 19h9", end: false },
   { to: "/work-trees", label: "项目与画布", icon: "M4 4h6v6H4z M14 14h6v6h-6z M10 7h7v7", end: false },

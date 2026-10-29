@@ -1,6 +1,7 @@
 export const navigationEnglish: Record<string, string> = {
   "日常安排": "Schedule",
   "参考模块": "Reference modules",
+  "近期重点": "Upcoming priorities",
   "工作空间": "Workspace",
   "未查看": "Unseen",
   "未参考": "Not referenced",
