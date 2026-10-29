@@ -8,7 +8,7 @@
 
 [![GitHub](https://img.shields.io/badge/GitHub-O--u--i%2FSoren--Schedule--OS-181717?logo=github)](https://github.com/O-u-i/Soren-Schedule-OS) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Soren Schedule OS 是开源、单用户、本地优先的 Windows 计划与进度平台。当前源码版本为 2.6.0，提供 Markdown 目标大纲、只读参考排期、独立每周作息参考、一次性日程与本地计划包，同时保留日历、工作树、周期打卡与 ZIP 数据迁移。源码提交与 Windows 安装包发行是不同步骤；请勿把源码版本或浏览器截图当作自己设备的安装验收结果。
+Soren Schedule OS 是开源、单用户、本地优先的 Windows 计划与进度平台。当前源码版本为 2.6.1，提供 Markdown 目标大纲、只读参考排期、独立每周作息参考、一次性日程与本地计划包，同时保留日历、工作树、周期打卡与 ZIP 数据迁移。源码提交与 Windows 安装包发行是不同步骤；请勿把源码版本或浏览器截图当作自己设备的安装验收结果。
 
 本项目最初通过 Vibe Coding 构建；欢迎提交脱敏复现步骤、提出改进或 Fork。它不包含账户、云同步、团队协作、手机端、内置模型执行器、云端 AI 规划、在线服务或复杂通知系统。
 
@@ -169,7 +169,7 @@ schema v12 以追加迁移修正周期生成的空更新：重复读取已生成
 
 The logo uses the user-supplied original SVG directly. The [master](public/logo.svg), sidebar, README and native SVG source are byte-identical, preserving the original detail and transparent background without retracing, simplification or resampling the SVG. The approximately 1.43 MB original embeds a PNG inside an SVG container; it is not path-only vector artwork. Fidelity comes from keeping the source unchanged, not from a claim of unlimited raster resolution. Windows PNG/ICO sizes are derived only from that same embedded original image.
 
-Soren Schedule OS is an open-source, single-user, local-first **Windows planning and progress workspace**. The current source version is 2.6.0, with a Markdown outline, read-only reference schedule, independent weekly reference, one-off agenda items and a local plan-package bridge, while preserving the calendar, project canvases, recurring check-ins and ZIP data migration. A source commit and a Windows installer release are separate steps; neither a source version nor a browser screenshot establishes installation acceptance on your device.
+Soren Schedule OS is an open-source, single-user, local-first **Windows planning and progress workspace**. The current source version is 2.6.1, with a Markdown outline, read-only reference schedule, independent weekly reference, one-off agenda items and a local plan-package bridge, while preserving the calendar, project canvases, recurring check-ins and ZIP data migration. A source commit and a Windows installer release are separate steps; neither a source version nor a browser screenshot establishes installation acceptance on your device.
 
 The app started as a Vibe Coding project. Sanitized bug reports, improvements and forks are welcome. It has no accounts, cloud sync, collaboration, mobile app, embedded model runner, cloud AI planning, online services or complex notification system.
 

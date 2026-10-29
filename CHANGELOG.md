@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.6.1 - 2026-10-29
+
+### Changed
+- Clarify reference outline hierarchy with a colored topic header, project sections and expandable stages.
+- Distinguish missing schedules, empty timelines and unmarked upcoming focus, with a link back to the outline.
+
+### Fixed
+- Clear the internal schedule cache when its source file is missing so stale content cannot reappear after a later read error.
+- Keep undated schedule items undated instead of displaying an outline date as a schedule date.
+
 ## 2.6.0 - 2026-10-29
 
 ### Added

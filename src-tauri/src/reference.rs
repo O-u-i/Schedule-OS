@@ -779,7 +779,11 @@ fn execute(config: &Path, request: ReferenceRequest) -> ReferenceResponse {
             match fs::symlink_metadata(&path) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     next.schedule = None;
-                    return Ok(());
+                    return if state.schedule.is_some() {
+                        write_json(&config.join(STATE_FILE), &next, true)
+                    } else {
+                        Ok(())
+                    };
                 }
                 Err(e) => return Err(error(e)),
                 Ok(_) => {}
@@ -1025,6 +1029,60 @@ mod tests {
         );
         assert!(failed.error.is_some());
         assert!(failed.schedule.is_some());
+    }
+
+    #[test]
+    fn missing_schedule_does_not_restore_stale_cache_on_error() {
+        let root = fixture();
+        let index = root.join("index.md");
+        let schedule_path = root.join(SCHEDULE_FILE);
+        fs::write(&index, "[[study.md]]\n").unwrap();
+        fs::write(root.join("study.md"), STUDY).unwrap();
+        let outline = execute(
+            &root,
+            ReferenceRequest {
+                action: "bind".into(),
+                path: Some(index),
+            },
+        )
+        .document
+        .unwrap();
+        let schedule = ReferenceSchedule {
+            version: 1,
+            outline_version: outline.version.clone(),
+            generated_at: "2026-10-29T10:00:00Z".into(),
+            outline,
+            items: vec![ScheduleItem {
+                id: "item".into(),
+                theme_id: "study".into(),
+                project_id: "course".into(),
+                stage_id: "review".into(),
+                start: Some("2026-11-01".into()),
+                end: None,
+            }],
+            focus: vec!["item".into()],
+        };
+        write_json(&schedule_path, &schedule, false).unwrap();
+        let read_schedule = || {
+            execute(
+                &root,
+                ReferenceRequest {
+                    action: "read_schedule".into(),
+                    path: None,
+                },
+            )
+        };
+        let loaded = read_schedule();
+        assert!(loaded.error.is_none());
+        assert!(loaded.schedule.is_some());
+        fs::remove_file(&schedule_path).unwrap();
+        let missing = read_schedule();
+        assert!(missing.error.is_none());
+        assert!(missing.schedule.is_none());
+        fs::write(&schedule_path, "invalid json").unwrap();
+        let failed = read_schedule();
+        assert!(failed.error.is_some());
+        assert!(failed.schedule.is_none());
     }
 
     #[test]

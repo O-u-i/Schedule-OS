@@ -1,6 +1,6 @@
 [package]
 name = "personal-schedule-os"
-version = "2.6.0"
+version = "2.6.1"
 description = "A private local schedule and project progress desktop application"
 authors = ["Soren"]
 edition = "2021"
