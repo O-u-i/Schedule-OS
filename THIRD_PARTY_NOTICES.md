@@ -43,6 +43,14 @@ The tables are direct-dependency metadata, not a complete transitive license aud
 
 ## Logo artwork / 标志图稿
 
-`public/logo.svg`, its UI/README aliases and `src-tauri/icon-source.svg` preserve the owner-supplied original SVG byte-for-byte. The SVG embeds a PNG; it is not a vector tracing. The original embedded image is bundled unchanged, and Windows PNG/ICO assets are rendered at required sizes from that image. Original authorship and artwork licensing have not been independently established; the source-code MIT license does not assert ownership of, or relicense, the artwork. Redistribution rights must be assessed separately from the code license.
+`public/logo.svg`、界面与 README 别名及 `src-tauri/icon-source.svg` 逐字节保留项目所有者提供的 SVG。SVG 内嵌原始 PNG，Windows PNG/ICO 也由这张图生成。图稿不在源码 MIT 许可范围内；下方的专项许可不改变图稿权属，也不向公众授予通用使用许可。
 
-`public/logo.svg`、界面与 README 别名及 `src-tauri/icon-source.svg` 逐字节保留项目所有者提供的原始 SVG。原件内嵌 PNG，并非矢量描摹；内嵌原图未经改动随源码保存，Windows PNG/ICO 按系统所需尺寸从同一原图生成。图稿原始作者与许可尚未独立核实；源码 MIT 许可不代表对图稿主张所有权或重新授权，图稿再分发权利须与代码许可分开判断。
+`public/logo.svg`, its UI and README aliases, and `src-tauri/icon-source.svg` preserve the SVG supplied by the project owner byte-for-byte. It embeds the original PNG, which is also the source for the Windows PNG and ICO assets. The source code's MIT license does not cover the artwork. The permission below does not change its ownership or grant a general license to the public.
+
+### Sorenst
+
+Schedule OS 项目维护者授权 Sorenst 博客运营方复制、托管和公开展示下方指定版本的标志，并随 Sorenst 网站构建产物分发，用于在该站介绍 Schedule OS。许可涵盖 [`public/logo.svg`](public/logo.svg) 及其内嵌 PNG。为适配网页，可以等比缩放、制作缩略图或转换文件格式，图案须保持不变。许可仅限 Sorenst 的上述用途，不授予访客或其他第三方独立使用或再分发的权利；既有版权或署名要求不变。
+
+The Schedule OS maintainer grants the Sorenst blog operator permission to copy, host, and publicly display the version of the logo identified below and to distribute it as part of the Sorenst site build, for the purpose of presenting Schedule OS on that site. This permission covers [`public/logo.svg`](public/logo.svg) and its embedded PNG. The operator may resize it proportionally, make thumbnails, or convert file formats for the site without changing the artwork. This grant is limited to that use by Sorenst. It does not grant visitors or other third parties permission to reuse or redistribute the artwork independently. Existing copyright and attribution requirements still apply.
+
+原件 / Source SHA-256 (`public/logo.svg`): `c78a2db5f89e9bd9e55c44f28d87aed251cc8769478ef12a74544381f565741b`
