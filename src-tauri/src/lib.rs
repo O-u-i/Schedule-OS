@@ -1,5 +1,6 @@
 use std::ffi::OsString;
 mod planning;
+mod private_output;
 mod reference;
 pub use reference::run_cli as run_reference_cli;
 use std::fs::{self, File};
@@ -408,6 +409,7 @@ fn show_widget_window(app: AppHandle) -> Result<(), String> {
 fn backup_database(app: AppHandle, destination_path: String) -> Result<(), String> {
     let destination = PathBuf::from(destination_path);
     ensure_sqlite_extension(&destination)?;
+    let destination = private_output::checked_file_destination(&destination)?;
     let source = app_data_file(&app, DATABASE_FILE)?;
     if !source.exists() {
         return Err("尚未找到可备份的数据库。".into());
@@ -471,6 +473,7 @@ fn export_data_package(
 ) -> Result<(), String> {
     let destination = PathBuf::from(destination_path);
     ensure_zip_extension(&destination)?;
+    let destination = private_output::checked_file_destination(&destination)?;
     let source = app_data_file(&app, DATABASE_FILE)?;
     if !source.is_file() {
         return Err("尚未找到可导出的数据库。".into());

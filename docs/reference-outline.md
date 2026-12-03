@@ -50,7 +50,7 @@ Schedule OS 只读取入口中明确列出的文件，不扫描整个 Obsidian v
 
 ## 参考排期
 
-先使用项目内的编译脚本生成大纲 JSON；输出目录可选择本地工作目录，两个占位路径需要换成自己的路径：
+先使用项目内的编译脚本生成大纲 JSON。大纲及排期可能含私人计划，请将输入材料和生成文件都保存在 Git 工作树之外的本机目录；编译器会拒绝向 Git 工作树写入。两个占位路径需要换成自己的路径：
 
 ```powershell
 ./scripts/build-reference.ps1 `
@@ -63,7 +63,7 @@ Athena 的独立 Planner 工具可以根据编译后的大纲 JSON 和显式日�
 ```powershell
 python "<planner-root>/scripts/build_reference_schedule.py" `
   --outline "<working-directory>/compiled-outline.json" `
-  --operations "<working-directory>/operations.json" `
+  --operations "<working-directory>/reference-operations.json" `
   --output "<outline-directory>/reference-schedule.json"
 ```
 

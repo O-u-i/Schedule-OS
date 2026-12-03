@@ -1,3 +1,4 @@
+use crate::private_output::{is_link_or_reparse, reject_git_worktree};
 use rusqlite::{
     params,
     types::{Value as SqlValue, ValueRef},
@@ -935,18 +936,6 @@ fn apply_prepared(
     Ok((replay, revision))
 }
 
-fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        metadata.file_type().is_symlink() || metadata.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    {
-        metadata.file_type().is_symlink()
-    }
-}
-
 fn feedback_snapshot_is_current(
     db: &Connection,
     exchange: &Path,
@@ -1060,10 +1049,15 @@ fn resolve_exchange_directory(path: &Path, create: bool) -> Result<PathBuf, Stri
     // Validate all existing ancestors before any filesystem write, including junctions on Windows.
     validate_directory_path(path)?;
     if path.exists() {
-        return safe_directory(path);
+        let directory = safe_directory(path)?;
+        if create {
+            reject_git_worktree(&directory)?;
+        }
+        return Ok(directory);
     }
     if create {
         let parent = safe_directory(path.parent().ok_or("交换目录缺少父目录。")?)?;
+        reject_git_worktree(&parent)?;
         let target = parent.join(path.file_name().ok_or("交换目录名无效。")?);
         fs::create_dir(&target).map_err(err)?; // Only this one controlled level may be created.
         return safe_directory(&target);
@@ -1150,6 +1144,7 @@ fn recheck_prepared_file(exchange: &Path, prepared: &Prepared) -> Result<(), Str
 }
 fn write_snapshot(db: &Connection, exchange: &Path) -> Result<Value, String> {
     let exchange = safe_directory(exchange)?;
+    reject_git_worktree(&exchange)?;
     let mut data = snapshot(db, &exchange)?;
     let revision = data["revision"].as_i64().unwrap();
     data["snapshot_stale"] = json!(false);
@@ -1217,7 +1212,9 @@ pub fn handle_plan_request(
             let resolved = if dir.is_empty() {
                 resolve_exchange_directory(&target, true)?
             } else {
-                safe_directory(&target)?
+                let directory = safe_directory(&target)?;
+                reject_git_worktree(&directory)?;
+                directory
             };
             db.execute(
                 "UPDATE planning_state SET exchange_directory=?1 WHERE singleton=1",

@@ -1,3 +1,4 @@
+use crate::private_output::{is_link_or_reparse, reject_git_worktree};
 use chrono::{DateTime, NaiveDate, Utc};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
@@ -121,18 +122,6 @@ fn source_id(path: &Path) -> String {
     #[cfg(windows)]
     let spelling = spelling.to_lowercase();
     format!("{:x}", Sha256::digest(spelling.as_bytes()))
-}
-
-fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & 0x400 != 0 || metadata.file_type().is_symlink()
-    }
-    #[cfg(not(windows))]
-    {
-        metadata.file_type().is_symlink()
-    }
 }
 
 fn validate_local_path(path: &Path) -> Result<(), String> {
@@ -871,6 +860,9 @@ pub fn run_cli() -> Result<bool, String> {
         return Err("输出不能覆盖大纲入口。".into());
     }
     let document = compile(&input)?;
+    let parent = output.parent().ok_or("输出路径缺少目录。")?;
+    validate_local_path(parent)?;
+    reject_git_worktree(&parent.canonicalize().map_err(error)?)?;
     write_json(&output, &document, replace)?;
     println!("{}", document.version);
     Ok(true)

@@ -17,10 +17,11 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clea
 
 describe("single planning route", () => {
   it("shows the action without legacy date prefixes or deadline disclaimers", () => {
-    const node = makeNode("checkpoint", { planned_start: "2026-10-22", title: "内部10/28作业目标检视｜不是学校截止" });
+    const title = "10/22｜09:30 制作纸模｜不是学校截止";
+    const node = makeNode("demo-action", { planned_start: "2026-10-22", title });
     render(<PlanTimeline nodes={[node]} window={window} />);
-    expect(screen.getByText("作业目标检视", { selector: "strong" })).toBeInTheDocument();
-    expect(node.title).toBe("内部10/28作业目标检视｜不是学校截止");
+    expect(screen.getByText("制作纸模", { selector: "strong" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: title })).toBeInTheDocument();
   });
   it("moves only onto a timeline date zone and leaves off-grid or cancelled drags unchanged", async () => {
     vi.stubGlobal("PointerEvent", MouseEvent);

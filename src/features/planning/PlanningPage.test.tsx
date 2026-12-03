@@ -301,33 +301,33 @@ describe("planning workbench user paths", () => {
     expect(planService.apply).not.toHaveBeenCalled();
   });
   it("shows goals separately and assigns each project to one folder", async () => {
-    folderCatalogMock.value = { folders: [{ id: "study", name: "学习" }, { id: "life", name: "生活" }], projectFolderIds: { "p-ielts": "study", "p-car": "life" } };
+    folderCatalogMock.value = { folders: [{ id: "study", name: "学习" }, { id: "life", name: "生活" }], projectFolderIds: { "p-map-sample": "study", "p-car": "life" } };
     vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial),
       goals: [{ id: "g", parent_id: null, title: "Main direction", description: "Next step", success_criteria: "Basis", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "draft" }],
       projects: [
-        { id: "p-ielts", name: "IELTS", goal_id: "g", description: "", status: "active", archived_at: null },
-        { id: "p-car", name: "Vehicle", goal_id: "g", description: "", status: "active", archived_at: null }
+        { id: "p-map-sample", name: "制图试验", goal_id: "g", description: "", status: "active", archived_at: null },
+        { id: "p-car", name: "种植试验", goal_id: "g", description: "", status: "active", archived_at: null }
       ] as PlanSnapshot["projects"]
     });
     setup("outline");
     expect(await screen.findByRole("combobox", { name: "Main direction审查状态" })).toHaveTextContent("未审查");
     const folders = Array.from(document.querySelectorAll(".plan-folder-group"));
     expect(folders).toHaveLength(2);
-    expect(folders.map(folder => folder.textContent).join(" ")).toContain("IELTS");
-    expect(folders.map(folder => folder.textContent).join(" ")).toContain("Vehicle");
+    expect(folders.map(folder => folder.textContent).join(" ")).toContain("制图试验");
+    expect(folders.map(folder => folder.textContent).join(" ")).toContain("种植试验");
     expect(document.querySelectorAll(".plan-reference-item--project")).toHaveLength(2);
-    expect(within(document.querySelector(".plan-outline") as HTMLElement).getByText("IELTS")).toBeInTheDocument();
-    expect(within(document.querySelector(".plan-outline") as HTMLElement).getByText("Vehicle")).toBeInTheDocument();
+    expect(within(document.querySelector(".plan-outline") as HTMLElement).getByText("制图试验")).toBeInTheDocument();
+    expect(within(document.querySelector(".plan-outline") as HTMLElement).getByText("种植试验")).toBeInTheDocument();
   });
   it("does not infer file folders from project names", async () => {
     vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial),
       goals: [{ id: "g", parent_id: null, title: "Current plan", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }],
       projects: [
-        { id: "study", name: "学业与考试｜五课要求、作业及PM/FE/RM/IB考试", goal_id: "g", status: "active", archived_at: null },
-        { id: "career", name: "实习与升学｜材料、资格及条件分支", goal_id: "g", status: "active", archived_at: null },
-        { id: "life", name: "生活底线｜就诊、作息与合法安全交通", goal_id: "g", status: "active", archived_at: null },
-        { id: "skills", name: "能力证据｜FRAG / Finance Core低配维护", goal_id: "g", status: "active", archived_at: null },
-        { id: "review", name: "同一目标的五跨度复盘", goal_id: "g", status: "active", archived_at: null },
+        { id: "study", name: "示例项目：纸桥模型", goal_id: "g", status: "active", archived_at: null },
+        { id: "career", name: "示例项目：地图绘制", goal_id: "g", status: "active", archived_at: null },
+        { id: "life", name: "示例项目：种子观察", goal_id: "g", status: "active", archived_at: null },
+        { id: "skills", name: "示例项目：积木搭建", goal_id: "g", status: "active", archived_at: null },
+        { id: "review", name: "示例项目：样品归档", goal_id: "g", status: "active", archived_at: null },
         { id: "old", name: "Unlinked legacy project", goal_id: null, status: "active", archived_at: null }
       ] as PlanSnapshot["projects"]
     });
@@ -335,7 +335,7 @@ describe("planning workbench user paths", () => {
     expect(await screen.findByRole("heading", { name: "未放入文件夹" })).toBeInTheDocument();
     expect(document.querySelectorAll(".plan-folder-group")).toHaveLength(1);
     const unfiled = document.querySelector(".plan-folder-group")!;
-    for (const title of ["学业与考试｜五课要求、作业及PM/FE/RM/IB考试", "实习与升学｜材料、资格及条件分支", "生活底线｜就诊、作息与合法安全交通", "能力证据｜FRAG / Finance Core低配维护", "同一目标的五跨度复盘"]) {
+    for (const title of ["示例项目：纸桥模型", "示例项目：地图绘制", "示例项目：种子观察", "示例项目：积木搭建", "示例项目：样品归档"]) {
       expect(unfiled.textContent).toContain(title);
     }
     expect(screen.queryByText("Unlinked legacy project")).not.toBeInTheDocument();
@@ -362,25 +362,25 @@ describe("planning workbench user paths", () => {
     vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial),
       goals: [{ id: "g", parent_id: null, title: "Current plan", description: "", success_criteria: "", planned_start: null, planned_end: null, hard_deadline: null, priority: "normal", status: "active" }],
       projects: [
-        { id: "life", name: "生活底线｜就诊、作息与合法安全交通", goal_id: "g", status: "active", archived_at: null },
-        { id: "career", name: "实习与升学｜材料、资格及条件分支", goal_id: "g", status: "active", archived_at: null }
+        { id: "life", name: "示例项目：种子观察", goal_id: "g", status: "active", archived_at: null },
+        { id: "career", name: "示例项目：地图绘制", goal_id: "g", status: "active", archived_at: null }
       ] as PlanSnapshot["projects"],
       nodes: [
-        { id: "ielts", project_id: "career", tree_id: "tree-career", parent_id: null, title: "IELTS", description: "", acceptance_criteria: "", node_type: "container", status: "not_started", planned_start: null, planned_end: null, deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 },
-        { id: "ielts-note", project_id: "career", tree_id: "tree-career", parent_id: "ielts", title: "IELTS sample test", description: "", acceptance_criteria: "", node_type: "task", status: "not_started", planned_start: null, planned_end: null, deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 },
-        { id: "vehicle", project_id: "life", tree_id: "tree-life", parent_id: null, title: "车辆与交通", description: "", acceptance_criteria: "", node_type: "container", status: "not_started", planned_start: null, planned_end: null, deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 },
-        { id: "vehicle-note", project_id: "life", tree_id: "tree-life", parent_id: "vehicle", title: "练车安排", description: "", acceptance_criteria: "", node_type: "task", status: "not_started", planned_start: null, planned_end: null, deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 }
+        { id: "map-sample", project_id: "career", tree_id: "tree-career", parent_id: null, title: "制图试验", description: "", acceptance_criteria: "", node_type: "container", status: "not_started", planned_start: null, planned_end: null, deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 },
+        { id: "map-sample-note", project_id: "career", tree_id: "tree-career", parent_id: "map-sample", title: "绘制样片", description: "", acceptance_criteria: "", node_type: "task", status: "not_started", planned_start: null, planned_end: null, deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 },
+        { id: "garden-sample", project_id: "life", tree_id: "tree-life", parent_id: null, title: "观测分组", description: "", acceptance_criteria: "", node_type: "container", status: "not_started", planned_start: null, planned_end: null, deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 },
+        { id: "garden-sample-note", project_id: "life", tree_id: "tree-life", parent_id: "garden-sample", title: "检查观测盒", description: "", acceptance_criteria: "", node_type: "task", status: "not_started", planned_start: null, planned_end: null, deadline: null, estimate_minutes: null, scheduled_date: null, include_in_progress: 0 }
       ]
     });
     setup("outline");
     const explorer = await screen.findByRole("complementary", { name: "计划文件夹" });
-    expect(within(explorer).getByText("IELTS")).toBeInTheDocument();
-    expect(within(explorer).getByText("IELTS sample test")).toBeInTheDocument();
-    expect(within(explorer).getByText("车辆与交通")).toBeInTheDocument();
-    expect(within(explorer).getByText("练车安排")).toBeInTheDocument();
+    expect(within(explorer).getByText("制图试验")).toBeInTheDocument();
+    expect(within(explorer).getByText("绘制样片")).toBeInTheDocument();
+    expect(within(explorer).getByText("观测分组")).toBeInTheDocument();
+    expect(within(explorer).getByText("检查观测盒")).toBeInTheDocument();
     const roots = [...explorer.querySelectorAll<HTMLDetailsElement>("details.plan-file-project")];
     expect(roots.map(item => item.querySelector("summary")?.textContent)).toEqual(expect.arrayContaining([
-      "实习与升学｜材料、资格及条件分支", "生活底线｜就诊、作息与合法安全交通"
+      "示例项目：地图绘制", "示例项目：种子观察"
     ]));
     await user.click(within(explorer).getByRole("button", { name: "折叠所有文件夹" }));
     expect(roots.every(item => !item.open)).toBe(true);
@@ -426,16 +426,16 @@ describe("planning workbench user paths", () => {
   });
   it("shows concise planning fields instead of acceptance checklists and import boilerplate", async () => {
     vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial),
-      goals: [{ id: "g", parent_id: null, title: "长期方向", description: "AI生成、待本人审核的初次导入候选；不是已采用或已完成。来源：plan-outline.md。采用前先核最新快照。2028偏好仍待核intake。", success_criteria: "过时字段", planned_start: "2026-10-19", planned_end: "2026-12-01", hard_deadline: null, priority: "high", status: "draft" }],
-      projects: [{ id: "p", goal_id: "g", name: "课程项目", description: "待采用草案；项目active为数据库容器默认值，不代表本人已承诺。学校规则与真实资格决定后续分支。来源：plan-outline.md。", status: "active", archived_at: null, custom_color: "#34583f", current_progress: 40 }],
+      goals: [{ id: "g", parent_id: null, title: "长期方向", description: "AI生成、待本人审核的初次导入候选；不是已采用或已完成。来源：demo-outline.md。采用前先核最新快照。等待第一批纸张到齐。", success_criteria: "过时字段", planned_start: "2026-10-19", planned_end: "2026-12-01", hard_deadline: null, priority: "high", status: "draft" }],
+      projects: [{ id: "p", goal_id: "g", name: "课程项目", description: "待采用草案；项目active为数据库容器默认值，不代表本人已承诺。先确认模型材料的尺寸决定后续分支。来源：demo-outline.md。", status: "active", archived_at: null, custom_color: "#34583f", current_progress: 40 }],
       nodes: [{ id: "n", project_id: "p", parent_id: null, tree_id: "t", title: "下一个片段", description: "完成 brief 表格", acceptance_criteria: "过时内容", node_type: "task", status: "not_started", planned_start: "2026-10-21", planned_end: "2026-10-23", deadline: null, estimate_minutes: 60, scheduled_date: null, include_in_progress: 0 }]
     });
     setup("outline");
     await waitFor(() => expect(document.querySelector(".plan-goal > summary strong")).toHaveTextContent("长期方向"));
     expect(within(document.querySelector(".plan-outline") as HTMLElement).getByText("下一个片段")).toBeInTheDocument();
     expect(screen.queryByText(/AI生成|待本人审核|待采用草案/)).not.toBeInTheDocument();
-    expect(screen.getByText(/2028偏好仍待核intake/)).toBeInTheDocument();
-    expect(screen.getByText(/学校规则与真实资格/)).toBeInTheDocument();
+    expect(screen.getByText(/等待第一批纸张到齐/)).toBeInTheDocument();
+    expect(screen.getByText(/先确认模型材料的尺寸/)).toBeInTheDocument();
     expect(screen.getByText(/当前进度 40%/)).toBeInTheDocument();
     expect(screen.getAllByText("计划区间")).not.toHaveLength(0);
     expect(screen.queryByText("成果如何验收")).not.toBeInTheDocument();

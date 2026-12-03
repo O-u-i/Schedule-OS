@@ -766,6 +766,50 @@ fn snapshot_export_replaces_atomically_and_failure_keeps_committed_data() {
 }
 
 #[test]
+fn snapshot_export_refuses_a_git_worktree_before_writing() {
+    let db = database();
+    let unique: String = db
+        .query_row("SELECT lower(hex(randomblob(12)))", [], |r| r.get(0))
+        .unwrap();
+    let worktree = std::env::temp_dir().join(format!("scheduleos-private-export-{unique}"));
+    fs::create_dir(&worktree).unwrap();
+    let marker = worktree.join(".git");
+    fs::write(&marker, b"gitdir: synthetic").unwrap();
+    let destination = worktree.join("public");
+    fs::create_dir(&destination).unwrap();
+    db.execute(
+        "UPDATE planning_state SET exchange_directory=?1",
+        [destination.to_string_lossy().as_ref()],
+    )
+    .unwrap();
+
+    // An existing configuration still permits reading the plan master.
+    let legacy_exchange = exchange_directory(&db, &worktree, false).unwrap();
+    assert_eq!(snapshot(&db, &legacy_exchange).unwrap()["snapshot_stale"], true);
+    let exported_revision = state(&db).unwrap().2;
+    let result = write_snapshot(&db, &legacy_exchange);
+    assert_eq!(state(&db).unwrap().2, exported_revision);
+    let refused_existing = resolve_exchange_directory(&destination, true);
+    let missing = worktree.join("exchange");
+    let refused_missing = resolve_exchange_directory(&missing, true);
+    let refused_zip = crate::private_output::checked_file_destination(&destination.join("demo.zip"));
+    assert!(!missing.exists());
+    let wrote_snapshot = destination.join("snapshot.json").exists();
+    if wrote_snapshot {
+        fs::remove_file(destination.join("snapshot.json")).unwrap();
+    }
+    fs::remove_dir(&destination).unwrap();
+    fs::remove_file(&marker).unwrap();
+    fs::remove_dir(&worktree).unwrap();
+
+    assert!(matches!(result, Err(message) if message.contains("仓库")));
+    assert!(matches!(refused_existing, Err(message) if message.contains("仓库")));
+    assert!(matches!(refused_missing, Err(message) if message.contains("仓库")));
+    assert!(matches!(refused_zip, Err(message) if message.contains("仓库")));
+    assert!(!wrote_snapshot);
+}
+
+#[test]
 fn feedback_snapshot_status_detects_missing_and_invalid_files_without_writing() {
     let db = database();
     let unique: String = db

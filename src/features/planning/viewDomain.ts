@@ -119,8 +119,7 @@ export function referenceTitle(title: string): string {
     .replace(/^\d{1,2}:\d{2}\s*/u, "")
     .replace(/｜(?:不是学校截止|内部[^｜]*非通用截止)$/u, "")
     .replace(/(复盘｜)(?:\d{4}-)?\d{1,2}[/-]\d{1,2}[：:]\s*/u, "$1")
-    .replace(/^GMAT独立backlog｜/u, "GMAT要求与诊断｜")
-    .replace(/^文书待办｜/u, "文书准备｜").trim() || title;
+    .trim() || title;
 }
 
 export function hasUnknownAppointmentDuration(nodes: PlanNode[], window: DateWindow): boolean {

@@ -30,3 +30,24 @@ backups/
 *.local.*
 .mei/
 .mei-*
+
+# Private planning exchange, reference exports and unpacked backup state.
+exchange/
+snapshot.json
+snapshot.*.tmp
+*.plan.json
+reference-state.json
+reference-schedule.json
+reference-operations.json
+compiled-outline.json
+.reference-*.json.*.tmp
+.compiled-outline.json.*.tmp
+ui-state.json
+
+# Only reviewed branding assets belong in public/.
+/public/*
+!/public/logo.svg
+!/public/logo-54.svg
+!/public/logo-108.svg
+!/public/logo-160.svg
+!/public/logo-320.svg

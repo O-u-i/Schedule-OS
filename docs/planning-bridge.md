@@ -6,8 +6,10 @@ Actions:
 - list_packages -> {exchange_directory,packages:[{name,valid,error,package_id,summary}],snapshot_stale}. Discover startup/focus/manual refresh.
 - preview_package {name} (top-level *.plan.json) OR {package:PlanPackage} (UI). -> Preview.
 - apply_package {preview_token,confirm_risks:boolean} -> {package_id,already_applied,revision,snapshot_stale,export_error}. Token binds exact content, file reread, transactional revision recheck. confirm_risks only supplied by main-window user confirmation UI, never by package.
-- export_snapshot -> {path,revision,snapshot_stale:false}; fixed snapshot.json atomically.
-- configure_exchange {directory}; existing canonical local directory without links; empty resets AppConfig/exchange. -> {exchange_directory}.
+- export_snapshot -> {path,revision,snapshot_stale:false}; writes the fixed snapshot.json atomically, outside Git worktrees only.
+- configure_exchange {directory}; existing canonical local directory without links, outside Git worktrees; empty resets AppConfig/exchange. -> {exchange_directory}.
+
+Snapshots and plan packages can contain private plans and actuals. Keep them, SQLite backups and ZIP data packages outside Git worktrees. If an older installation already points at a worktree, the plan master remains readable and an adopted package remains adopted even when its feedback export is blocked (`export_error`). Choose a private exchange directory; existing exports are not moved or deleted automatically.
 
 Snapshot={protocol_version:1,master_id,revision,exported_at,exchange_directory,snapshot_stale,goals,projects,nodes,commitments,budgets,constraints,evidence}. Rows are DB snake_case, nullable remains null; DB booleans 0/1.
 Goal: id,parent_id,title,description,success_criteria,planned_start,planned_end,hard_deadline,priority,status,created_at,updated_at. status draft|active|achieved|paused|archived, priority low|normal|high.
