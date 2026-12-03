@@ -1,5 +1,7 @@
 # Schedule OS
 
+<p align="center"><a href="README.zh.md"><kbd>简体中文</kbd></a> · <strong>English</strong></p>
+
 <p align="center"><img src="public/logo-160.svg" srcset="public/logo-320.svg 2x" alt="" width="128" height="128" /></p>
 
 Schedule OS is a Windows desktop app for personal planning. Break a long project into steps, put the next one on the calendar, and record what you actually got done. You don't need an account, and your projects and records stay on your computer.

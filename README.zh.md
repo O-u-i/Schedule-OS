@@ -1,5 +1,7 @@
 # Schedule OS
 
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md"><kbd>English</kbd></a></p>
+
 <p align="center"><img src="public/logo-160.svg" srcset="public/logo-320.svg 2x" alt="" width="128" height="128" /></p>
 
 Schedule OS 是一款 Windows 本地计划应用，供个人使用。你可以把长期项目拆成几步，在日历上安排下一步，再记录实际做到了哪里。无需注册账号，项目和记录保存在本机。
