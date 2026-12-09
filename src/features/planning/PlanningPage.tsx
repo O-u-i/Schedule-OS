@@ -8,6 +8,7 @@ import { planService } from "./planService";
 import { GlideSelect } from "../../shared/components/GlideSelect";
 import { PlanCandidatePreview } from "./PlanCandidatePreview";
 import { PlanTimeline } from "./PlanTimeline";
+import { useTimelineDay } from "../timeline/timelineDates";
 import { PlanFolderExplorer } from "./PlanFolderExplorer";
 import { ReferenceStatusControl, type ReferenceEntity, type RenderReferenceStatus, type ReferenceStatus } from "./ReferenceStatusControl";
 import { WeeklyReference } from "./WeeklyReference";
@@ -45,13 +46,14 @@ function readPlanRatings(): Record<string, number> {
 const ENTITY: Record<string, string> = { goal: "目标", project: "项目", node: "行动", commitment: "周承诺", budget: "容量", constraint: "固定时段", evidence: "证据" };
 const VIEW_COPY = { focus: ["今日 / 本周", "从眼前的一步，走向重要的事。"], outline: ["目标大纲", "方向、成果与行动，放在同一条线上。"], timeline: ["时间线", "看清先后，也给不确定性留出空间。"], weekly: ["每周作息参考", "七天时间安排作参考，具体打卡任务由你手动添加。"] };
 
-export function PlanningPage({ view = "focus" }: { view?: View }) {
+export function PlanningPage({ view = "focus", liveMaster = false }: { view?: View; liveMaster?: boolean }) {
   const { t, locale } = useI18n();
-  const { snapshot, loading, error, reload, readForPreview } = usePlanWorkspace();
   const nativeAvailable = "__TAURI_INTERNALS__" in window;
+  const { snapshot, loading, error, reload, readForPreview } = usePlanWorkspace({ pollLive: nativeAvailable });
   const foldersState = useProjectFolders();
   const [horizon, setHorizon] = useState<Horizon | "all">("all");
   const [editor, setEditor] = useState<EditorTarget | null>(null);
+  const editorBase = useRef<PlanSnapshot | null>(null);
   const [preview, setPreview] = useState<PackagePreview | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -72,7 +74,8 @@ export function PlanningPage({ view = "focus" }: { view?: View }) {
     catch { setActionError(t("参考状态未能保存，当前选择仅保留在本次窗口。")); }
   };
   const renderReferenceStatus: RenderReferenceStatus = (entity, id, name) => <ReferenceStatusControl key={referenceEntityKey(entity, id)} name={name} value={referenceStatuses[referenceEntityKey(entity, id)] ?? "unseen"} onChange={status => changeReferenceStatus(entity, id, status)} />;
-  const today = todayKey();
+  const timelineDay = useTimelineDay(view === "timeline");
+  const today = view === "timeline" ? timelineDay : todayKey();
   const selectedWindow = observationWindow(today, view === "focus" || horizon === "all" ? "7d" : horizon);
   const projects = snapshot?.projects.filter((item) => !item.archived_at || (showArchivedReferences && (view === "outline" || view === "timeline"))) ?? [];
   const goals = snapshot?.goals.filter(item => item.status !== "archived") ?? [];
@@ -85,8 +88,9 @@ export function PlanningPage({ view = "focus" }: { view?: View }) {
   };
   if (scope !== "goals" && activeGoalIds.has(scope)) visitGoal(scope);
   const scopedGoals = scope === "goals" ? goals : goals.filter(goal => scopedGoalIds.has(goal.id)).map(goal => goal.id === scope ? { ...goal, parent_id: null } : goal);
-  const scopedProjects = projects.filter(project => Boolean(project.goal_id && activeGoalIds.has(project.goal_id)
-    && (scope === "goals" || scopedGoalIds.has(project.goal_id))));
+  const scopedProjects = projects.filter(project => liveMaster
+    ? scope === "goals" || foldersState.catalog.projectFolderIds[project.id] === scope
+    : Boolean(project.goal_id && activeGoalIds.has(project.goal_id) && (scope === "goals" || scopedGoalIds.has(project.goal_id))));
   const metadataWarningCount = snapshot?.nodes.filter((node) => node.metadata_warning && scopedProjects.some((project) => project.id === node.project_id)).length ?? 0;
   const outlineNodes = snapshot?.nodes.slice().sort(comparePlanNodes).filter((node) => scopedProjects.some((project) => project.id === node.project_id) && `${node.title} ${node.description}`.toLocaleLowerCase().includes(search.toLocaleLowerCase())) ?? [];
   const anchors = outlineNodes.filter(node => node.node_type !== "container").map(node => node.reference_date ?? node.planned_start ?? node.scheduled_date ?? node.deadline ?? node.planned_end).filter((date): date is string => Boolean(date)).sort();
@@ -101,9 +105,10 @@ export function PlanningPage({ view = "focus" }: { view?: View }) {
     return node.node_type !== "container" && Boolean(project?.goal_id && activeGoalIds.has(project.goal_id)) && Boolean(date && date >= today && date <= selectedWindow.end) && Boolean(project?.archived_at || node.reference_date);
   }).sort(comparePlanNodes) ?? [];
   const openPreview = async (summary: string, operations: PlanOperation[]) => {
-    if (!snapshot) return;
+    const base = editorBase.current ?? snapshot;
+    if (!base) return;
     setBusy(true); setActionError("");
-    try { setPreview(await planService.previewManual(snapshot, summary, operations)); setConfirmed(false); setEditor(null); } finally { setBusy(false); }
+    try { setPreview(await planService.previewManual(base, summary, operations)); setConfirmed(false); setEditor(null); } finally { setBusy(false); }
   };
   const run = async (work: () => Promise<void>) => {
     setBusy(true); setActionError(""); setNotice("");
@@ -118,13 +123,14 @@ export function PlanningPage({ view = "focus" }: { view?: View }) {
     if (result.snapshot_stale) setActionError(`主本已保存，但反馈快照尚未更新。${String(result.export_error ?? "请重试导出。")}`);
     await reload();
   });
-  const showEditor = (target: EditorTarget) => { setActionError(""); setEditor(target); };
+  const showEditor = (target: EditorTarget) => { editorBase.current = snapshot; setActionError(""); setEditor(target); };
   const moveReferenceDate = async (node: PlanNode, date: string) => {
     if (busy) return;
     setBusy(true); setActionError("");
     try {
       const fresh = await readForPreview();
-      if (!fresh.nodes.some(item => item.id === node.id)) throw new Error(t("行动已变更，请刷新后重试。"));
+      const current = fresh.nodes.find(item => item.id === node.id);
+      if (!current || (current.reference_date ?? null) !== (node.reference_date ?? null)) throw new Error(t("行动已变更，请刷新后重试。"));
       const candidate = await planService.previewManual(fresh, t("调整参考日期"), [{ entity: "node", action: "upsert", id: node.id, data: { reference_date: date } }]);
       if (candidate.requires_confirmation || candidate.risks.length) throw new Error(t("此变更涉及执行或硬截止，未自动保存。请在目标大纲核对。"));
       const result = await planService.apply(candidate, false);
@@ -164,7 +170,7 @@ export function PlanningPage({ view = "focus" }: { view?: View }) {
     await reload();
   });
   return <div className="planning-page">
-    <header className="plan-page-header"><div><p className="plan-date">{new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", weekday: "long" }).format(parseLocalDate(today))}<span>{Intl.DateTimeFormat().resolvedOptions().timeZone}</span></p><h1>{t(VIEW_COPY[view][0])}</h1><p>{t(VIEW_COPY[view][1])}</p></div><div className="plan-header-actions"><button className="plan-button" disabled={loading || busy} onClick={() => void reload()}>{loading ? t("正在刷新…") : t("刷新")}</button>{view === "outline" && <button className="plan-button plan-button--primary" disabled={!snapshot || busy} onClick={() => showEditor({ kind: "goal" })}>{t("新增目标")}</button>}</div></header>
+    <header className="plan-page-header"><div><p className="plan-date">{new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", weekday: "long" }).format(parseLocalDate(today))}<span>{Intl.DateTimeFormat().resolvedOptions().timeZone}</span></p><h1>{t(liveMaster ? "主本时间线" : VIEW_COPY[view][0])}</h1><p>{t(liveMaster ? "查看 ScheduleOS 已保存的行动参考日期；Markdown 参考排期不会随之修改。" : VIEW_COPY[view][1])}</p></div><div className="plan-header-actions"><button className="plan-button" disabled={loading || busy} onClick={() => void reload()}>{loading ? t("正在刷新…") : t("刷新")}</button>{view === "outline" && <button className="plan-button plan-button--primary" disabled={!snapshot || busy} onClick={() => showEditor({ kind: "goal" })}>{t("新增目标")}</button>}</div></header>
     {(error || actionError) && <div className="plan-notice plan-notice--error" role="alert">{t(actionError || error)}<button className="plan-link" disabled={busy} onClick={() => void reload()}>{t("重试读取")}</button></div>}
     {notice && <div className="plan-notice" role="status">{t(notice)}</div>}
     {!snapshot && loading && <div className="plan-loading" role="status"><div /><p>{t("正在读取本机计划主本…")}</p></div>}
@@ -173,7 +179,7 @@ export function PlanningPage({ view = "focus" }: { view?: View }) {
       {(view === "outline" || view === "timeline") && metadataWarningCount > 0 && <div className="plan-notice plan-notice--warning" role="status"><strong>{t("行动元数据需要核对")}</strong><span>{t("有 {count} 个旧行动的扩展元数据不符合当前解析规则，或固定开始分钟无效。原值未修改；每次读取都会重新检查，所以提示会持续显示。这不是主本缺失，也不能据此断定原始内容丢失。", { count: metadataWarningCount })}</span><Link className="plan-link" to="/settings">{t("打开数据恢复设置")}</Link></div>}
       {(view === "outline" || view === "timeline") && <section className="plan-window-bar" aria-label={t("观察跨度")}><div className="plan-segments"><button aria-pressed={horizon === "all"} onClick={() => setHorizon("all")}>{t("全部")}</button>{HORIZONS.map((item) => <button key={item.id} aria-pressed={horizon === item.id} onClick={() => setHorizon(item.id)}>{t(item.label)}</button>)}</div><span>{dateWindow.start} — {dateWindow.end}</span><p>{t("同一主本，不重复拆成五份任务")}</p></section>}
       <div className={`plan-content-grid${view === "focus" || view === "timeline" || view === "weekly" ? " plan-content-grid--wide" : ""}`}><div className="plan-primary-column">
-        {(view === "outline" || view === "timeline") && <><div className="plan-scope-bar"><label>{t("计划范围")}<GlideSelect aria-label={t("计划范围")} value={scope} onChange={event => setScope(event.target.value)}><option value="goals">{t("当前计划")}</option>{goals.map(goal => <option key={goal.id} value={goal.id}>{goal.title}</option>)}</GlideSelect></label><label className="plan-archive-toggle"><input type="checkbox" checked={showArchivedReferences} onChange={event => {
+        {(view === "outline" || view === "timeline") && <><div className="plan-scope-bar"><label>{t("计划范围")}<GlideSelect aria-label={t("计划范围")} value={scope} onChange={event => setScope(event.target.value)}><option value="goals">{t("当前计划")}</option>{(liveMaster ? foldersState.catalog.folders.map(folder => ({ id: folder.id, title: folder.name })) : goals).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</GlideSelect></label><label className="plan-archive-toggle"><input type="checkbox" checked={showArchivedReferences} onChange={event => {
           const checked = event.target.checked;
           setShowArchivedReferences(checked);
           try { localStorage.setItem(SHOW_ARCHIVED_REFERENCES_KEY, String(checked)); }
@@ -186,7 +192,7 @@ export function PlanningPage({ view = "focus" }: { view?: View }) {
         </>}
         {view === "outline" && <Outline snapshot={{ ...snapshot, projects: scopedProjects, goals: scopedGoals }} nodes={includeNodeAncestors(nodes, snapshot.nodes).sort(comparePlanNodes)} folders={foldersState.catalog} ratings={ratings} sortByRating={sortByRating} onSortByRating={setSortByRating} onRate={(id, value) => { const next = { ...ratings, [id]: value }; setRatings(next); try { localStorage.setItem(PLAN_RATING_KEY, JSON.stringify(next)); } catch { setActionError(t("评分未能保存，当前选择仅保留在本次窗口。")); } }} onArchive={(id) => void run(async () => { await projectService.archive(id); await reload(); })} onEdit={showEditor} renderReferenceStatus={renderReferenceStatus} />}
         {view === "weekly" && <WeeklyReference snapshot={snapshot} today={today} />}
-        {view === "timeline" && <><p className="plan-caption">{t("拖到日期区块；双击修改参考状态与日期。参考状态不改变实际进度。")}</p><PlanTimeline nodes={nodes} window={dateWindow} busy={busy} pathFor={referencePath} statusFor={node => referenceStatuses[referenceEntityKey("node", node.id)] ?? "unseen"} onStatusChange={(node, status) => changeReferenceStatus("node", node.id, status)} onDateChange={moveReferenceDate} /></>}
+        {view === "timeline" && <><p className="plan-caption">{t("拖到日期区块；双击修改参考状态与日期。参考状态不改变实际进度。")}</p><PlanTimeline nodes={outlineNodes} window={dateWindow} busy={busy} pathFor={referencePath} statusFor={node => referenceStatuses[referenceEntityKey("node", node.id)] ?? "unseen"} onStatusChange={(node, status) => changeReferenceStatus("node", node.id, status)} onDateChange={moveReferenceDate} /></>}
         {view === "outline" && <div className="plan-bottom-actions"><button className="plan-button" onClick={() => showEditor({ kind: "project" })}>{t("新增项目")}</button><Link className="plan-link" to="/calendar">{t("查看日历和历史打卡")}</Link></div>}
       </div>{view === "outline" && <PlanFolderExplorer projects={scopedProjects} nodes={includeNodeAncestors(nodes, snapshot.nodes)} folders={foldersState.catalog} onSelectNode={id => { const row = Array.from(document.querySelectorAll<HTMLElement>("[data-plan-node]")).find(item => item.dataset.planNode === id); if (!row) return; let parent: HTMLElement | null = row; while (parent) { if (parent instanceof HTMLDetailsElement) parent.open = true; parent = parent.parentElement; } const detail = row.querySelector("details"); if (detail) detail.open = true; row.scrollIntoView?.({ block: "center" }); row.querySelector<HTMLElement>("summary")?.focus(); }} onNewFolder={(projectId, parentId) => showEditor({ kind: "node", projectId, parentId, nodeType: "container" })} onNewNote={(projectId, parentId) => showEditor({ kind: "node", projectId, parentId, note: true })} />}</div>
     </>}

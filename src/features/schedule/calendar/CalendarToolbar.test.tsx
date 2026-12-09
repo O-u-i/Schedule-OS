@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider, useI18n } from "../../../shared/i18n";
@@ -99,6 +99,21 @@ function CalendarWorkspace() {
 }
 
 describe("direct calendar controls with the real calendar workspace", () => {
+  it("opens a requested date even when the calendar view is already mounted", async () => {
+    render(<I18nProvider><CalendarWorkspace /></I18nProvider>);
+    const previous = window.location.hash;
+    try {
+      await act(async () => {
+        window.location.hash = "#/calendar?date=2031-02-10";
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+      expect(screen.getByRole("heading")).toHaveTextContent("2031年2月");
+      expect(screen.getByRole("button", { pressed: true })).toHaveTextContent("10");
+    } finally {
+      window.location.hash = previous;
+    }
+  });
+
   it("jumps to a leap year, clamps February and changes the whole calendar language", async () => {
     render(<I18nProvider><CalendarWorkspace /></I18nProvider>);
     const user = userEvent.setup();

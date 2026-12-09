@@ -19,12 +19,10 @@ import { useScheduleWorkspace } from "./useScheduleWorkspace";
 import { toErrorMessage } from "../../shared/errors";
 import { useProjectPointerDrag } from "./useProjectPointerDrag";
 import { useProjectFolders } from "../worktree/useProjectFolders";
-import { formatChineseDate } from "../../shared/dates";
 import { RoutineAgendaPanel } from "../routine/RoutineAgendaPanel";
 import { agendaService, type RoutineEvent } from "../routine/agendaService";
 import { readAgendaDrag } from "../routine/agendaDrag";
 import { AgendaEventEditor } from "../routine/AgendaEventEditor";
-import { GlideSelect } from "../../shared/components/GlideSelect";
 import "./calendar.css";
 
 interface EditorState {
@@ -35,7 +33,7 @@ interface EditorState {
 }
 
 export function SchedulePage() {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const projectsState = useProjects();
   const workspace = useScheduleWorkspace();
   const animationsEnabled = useAnimationsEnabled();
@@ -46,7 +44,6 @@ export function SchedulePage() {
   const [historyProject, setHistoryProject] = useState<Project | null>(null);
   const [actionError, setActionError] = useState("");
   const [dropPulseDate, setDropPulseDate] = useState("");
-  const [quickProjectId, setQuickProjectId] = useState("");
   const [routineEvents, setRoutineEvents] = useState<RoutineEvent[]>([]);
   const [agendaDropDate, setAgendaDropDate] = useState("");
   const [editingAgenda, setEditingAgenda] = useState<RoutineEvent | null>(null);
@@ -186,18 +183,6 @@ export function SchedulePage() {
             onAgendaDragLeave={(date) => setAgendaDropDate(current => current === date ? "" : current)}
             onAgendaDrop={dropAgendaOnCalendar}
           />
-          <div className="calendar-quick-arrange">
-            <div><strong>{t("安排到选中日期")}</strong><span>{formatChineseDate(workspace.selectedDate, true, locale)}</span></div>
-            <label><span className="sr-only">{t("选择要安排的项目")}</span><GlideSelect ariaLabel={t("选择要安排的项目")} value={quickProjectId} onChange={(event) => setQuickProjectId(event.target.value)} disabled={projectsState.loading || projectsState.projects.length === 0}>
-              <option value="">{t("选择项目")}</option>
-              {projectsState.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-            </GlideSelect></label>
-            <button className="button button--primary" disabled={!projectsState.projects.some((project) => project.id === quickProjectId)} onClick={() => {
-              const project = projectsState.projects.find((item) => item.id === quickProjectId);
-              if (project) void openForProjectDate(project, workspace.selectedDate);
-            }}>{t("添加或编辑安排")}</button>
-            <p>{t("已有安排会直接打开，不会重复创建。也可以从项目列表选择“安排”。")}</p>
-          </div>
           <DaySchedulePanel
             date={workspace.selectedDate}
             schedules={selectedSchedules}

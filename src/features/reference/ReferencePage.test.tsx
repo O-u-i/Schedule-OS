@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReferencePage } from "./ReferencePage";
 import { referenceService } from "./referenceService";
 import type { ReferenceOutlineDocument, ReferenceSchedulePackage } from "./types";
@@ -28,6 +28,7 @@ function setup(path: string) {
 }
 
 beforeEach(() => {
+  vi.setSystemTime(new Date("2026-10-31T04:00:00Z"));
   localStorage.clear();
   sessionStorage.clear();
   vi.clearAllMocks();
@@ -35,6 +36,7 @@ beforeEach(() => {
   vi.mocked(referenceService.refresh).mockResolvedValue(empty);
   vi.mocked(referenceService.readSchedule).mockResolvedValue({ document: null, schedule: null, error: null, source_id: "a".repeat(64) });
 });
+afterEach(() => vi.useRealTimers());
 
 describe("read-only reference views", () => {
   it("shows topic cards and opens their stages without writing actual progress", async () => {
@@ -90,6 +92,69 @@ describe("read-only reference views", () => {
     expect(screen.getByRole("heading", { name: "2026-12-01" })).toBeVisible();
     expect(document.querySelectorAll(".reference-timeline-group")).toHaveLength(2);
     expect(screen.getByText("2026-11-01 – 2026-11-04")).toBeVisible();
+  });
+
+  it("keeps past entries visible at their dates and preserves explicitly archived stages", async () => {
+    const source = structuredClone(outline);
+    const second = structuredClone(source.themes[0]);
+    second.id = "another-study";
+    second.projects[0].id = "another-course";
+    second.projects[0].stages[0].id = "another-stage";
+    second.projects[0].stages[0].title = "Synthetic second stage";
+    source.themes.push(second);
+    source.themes[0].projects[0].stages[0].archived = true;
+    const schedule: ReferenceSchedulePackage = {
+      version: 1, outline_version: "new", generated_at: "2026-10-29T00:00:00Z", outline: source, focus: [],
+      items: [
+        { id: "past-one", theme_id: "study", project_id: "course", stage_id: "assignments", start: "2026-10-28", end: "2026-10-30" },
+        { id: "past-two", theme_id: second.id, project_id: "another-course", stage_id: "another-stage", start: null, end: "2026-10-29" }
+      ]
+    };
+    const original = structuredClone(schedule);
+    vi.mocked(referenceService.readSchedule).mockResolvedValue({ ...empty, document: null, schedule });
+    setup("/timeline");
+    const past = within((await screen.findByRole("heading", { name: "2026-10-28" })).closest("section")!);
+    expect(past.getByText("Assignments")).toBeVisible();
+    expect(past.getByText("已归档")).toBeVisible();
+    const other = within(screen.getByRole("heading", { name: "2026-10-29" }).closest("section")!);
+    expect(other.getByText("Synthetic second stage")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "时间线归档" })).not.toBeInTheDocument();
+    expect(screen.getAllByText("Assignments")).toHaveLength(1);
+    expect(schedule).toEqual(original);
+  });
+
+  it("hides expired focus rows and refreshes them at the Singapore day boundary", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-17T15:59:59.999Z"));
+    const source = structuredClone(outline);
+    const project = source.themes[0].projects[0];
+    const entries = [
+      { id: "expired", title: "Synthetic expired focus", start: "2026-11-01", end: "2026-11-16" },
+      { id: "today", title: "Synthetic focus ending today", start: "2026-11-14", end: "2026-11-17" },
+      { id: "future", title: "Synthetic upcoming focus", start: "2026-11-18", end: null },
+      { id: "undated", title: "Synthetic undated focus", start: null, end: null }
+    ];
+    project.stages = entries.map(({ id, title }) => ({ ...project.stages[0], id, title }));
+    const schedule: ReferenceSchedulePackage = {
+      version: 1, outline_version: "new", generated_at: "2026-10-29T00:00:00Z", outline: source,
+      focus: entries.map(entry => entry.id),
+      items: entries.map(({ id, start, end }) => ({ id, theme_id: "study", project_id: "course", stage_id: id, start, end }))
+    };
+    const original = structuredClone(schedule);
+    vi.mocked(referenceService.readSchedule).mockResolvedValue({ ...empty, document: null, schedule });
+    setup("/");
+    await act(async () => {});
+
+    expect(screen.queryByText("Synthetic expired focus")).not.toBeInTheDocument();
+    expect(screen.getByText("Synthetic focus ending today")).toBeVisible();
+    expect(screen.getByText("Synthetic upcoming focus")).toBeVisible();
+    expect(screen.getByText("Synthetic undated focus")).toBeVisible();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(screen.queryByText("Synthetic focus ending today")).not.toBeInTheDocument();
+    expect(screen.getByText("Synthetic upcoming focus")).toBeVisible();
+    expect(screen.getByText("Synthetic undated focus")).toBeVisible();
+    expect(schedule).toEqual(original);
   });
 
   it("keeps the cached outline visible when refresh reports an error", async () => {

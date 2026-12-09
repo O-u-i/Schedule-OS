@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,11 +7,11 @@ import { PlanDataSettings } from "./PlanDataSettings";
 import { planService } from "./planService";
 import type { PlanNode, PlanSnapshot } from "./types";
 import { I18nProvider } from "../../shared/i18n";
-import { addDays, todayKey, toLocalDateKey } from "../../shared/dates";
+import { todayKey } from "../../shared/dates";
 
 const folderCatalogMock = vi.hoisted(() => ({ value: { folders: [] as { id: string; name: string }[], projectFolderIds: {} as Record<string, string> } }));
 const workTreeMock = vi.hoisted(() => ({ load: vi.fn(), updateNode: vi.fn() }));
-vi.mock("./planService", () => ({ planService: { read: vi.fn(), listPackages: vi.fn(), previewFile: vi.fn(), previewManual: vi.fn(), apply: vi.fn(), configureExchange: vi.fn(), exportSnapshot: vi.fn() } }));
+vi.mock("./planService", () => ({ planService: { read: vi.fn(), version: vi.fn(), listPackages: vi.fn(), previewFile: vi.fn(), previewManual: vi.fn(), apply: vi.fn(), configureExchange: vi.fn(), exportSnapshot: vi.fn() } }));
 vi.mock("../../infrastructure/events/dataChangeBus", () => ({ subscribeDataChanged: vi.fn(async () => vi.fn()) }));
 vi.mock("../worktree/useProjectFolders", () => ({ useProjectFolders: () => ({ catalog: folderCatalogMock.value, graphs: {}, loading: false, error: "", reload: vi.fn() }) }));
 vi.mock("../worktree/workTreeService", () => ({ workTreeService: workTreeMock }));
@@ -20,9 +20,41 @@ const preview = { preview_token: "bound-token", package_id: "package", summary: 
 const setup = (view?: "focus" | "outline" | "timeline" | "weekly") => render(<MemoryRouter><PlanningPage view={view} /></MemoryRouter>);
 const setupDataSettings = () => render(<PlanDataSettings />);
 
-afterEach(() => { delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
+afterEach(() => { delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; vi.useRealTimers(); });
 
 describe("planning workbench user paths", () => {
+  it("reflows the live master timeline without resetting a typed date or applying over an external edit", async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const node = { id: "n", project_id: "p", title: "Synthetic live milestone", reference_date: "2030-01-10", node_type: "milestone", status: "not_started" } as PlanNode;
+    const previous = { ...initial, projects: [{ id: "p", name: "No goal needed" } as PlanSnapshot["projects"][number]], nodes: [node] };
+    const next = { ...previous, revision: 5, nodes: [{ ...node, reference_date: "2030-01-11" }] };
+    vi.mocked(planService.read).mockResolvedValueOnce(previous).mockResolvedValue(next);
+    vi.mocked(planService.version).mockResolvedValue(next);
+    const mounted = render(<MemoryRouter><PlanningPage view="timeline" liveMaster /></MemoryRouter>);
+    try {
+      await act(async () => {});
+      const card = screen.getByRole("button", { name: node.title });
+      fireEvent.doubleClick(card);
+      const input = screen.getByLabelText("参考日期") as HTMLInputElement;
+      input.value = "";
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(document.querySelector('[data-date="2030-01-11"]')).toHaveTextContent(node.title);
+      expect(screen.getByRole("dialog")).toBeVisible();
+      expect(input).toHaveValue("");
+      fireEvent.change(input, { target: { value: "2030-01-15" } });
+      await act(async () => {});
+      expect(screen.getByRole("alert")).toHaveTextContent("行动已变更");
+      expect(input).toHaveValue("2030-01-15");
+      expect(planService.apply).not.toHaveBeenCalled();
+    } finally {
+      mounted.unmount();
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("shows this weeks archived reference actions without executable checkboxes", async () => {
     vi.mocked(planService.read).mockResolvedValue({ ...structuredClone(initial), goals: [{ id: "g", title: "Direction", status: "draft" } as PlanSnapshot["goals"][number]], projects: [{ id: "p", name: "Project", goal_id: "g", archived_at: "2026-10-23" } as PlanSnapshot["projects"][number]], nodes: [{ id: "n", project_id: "p", parent_id: null, title: "Read-only weekly plan", description: "", node_type: "task", status: "not_started", reference_date: todayKey() } as PlanNode] });
     setup("focus");
@@ -58,29 +90,33 @@ describe("planning workbench user paths", () => {
     expect(details?.querySelector("summary")).toHaveFocus();
   });
   it("opens the entire authored reference plan and filters a selected horizon without changing its dates", async () => {
+    vi.setSystemTime(new Date("2030-01-10T03:00:00Z"));
     localStorage.clear();
     const user = userEvent.setup();
     const snapshot = structuredClone(initial);
     snapshot.goals = [{ id: "g", title: "Direction", status: "draft" } as PlanSnapshot["goals"][number]];
     snapshot.projects = [{ id: "p", name: "Project", goal_id: "g", archived_at: null } as PlanSnapshot["projects"][number]];
-    snapshot.nodes = [-7, 0, 60].map((offset, index) => ({ id: `n${index}`, project_id: "p", tree_id: "tree", parent_id: null, title: `Plan ${index}`, description: "", reference_date: toLocalDateKey(addDays(new Date(), offset)), node_type: "task", status: "not_started" } as PlanNode));
+    snapshot.nodes = ["2030-01-03", "2030-01-10", "2030-03-11"].map((date, index) => ({ id: `n${index}`, project_id: "p", tree_id: "tree", parent_id: null, title: `Plan ${index}`, description: "", reference_date: date, node_type: "task", status: "not_started" } as PlanNode));
     vi.mocked(planService.read).mockResolvedValue(snapshot);
     setup("timeline");
-    expect(await screen.findByRole("button", { name: "Plan 0" })).toBeVisible();
+    const past = await screen.findByRole("button", { name: "Plan 0" });
+    expect(past).toBeVisible();
     expect(screen.getByRole("button", { name: "Plan 2" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "1 周" }));
     expect(screen.queryByRole("button", { name: "Plan 0" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Plan 1" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "时间线归档" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Plan 2" })).not.toBeInTheDocument();
     expect(planService.apply).not.toHaveBeenCalled();
   });
   it("saves a timeline reference date with no actual or deadline edits", async () => {
+    vi.setSystemTime(new Date("2026-10-27T03:00:00Z"));
     localStorage.clear();
     const user = userEvent.setup();
     const snapshot = structuredClone(initial);
     snapshot.goals = [{ id: "g", title: "Direction", status: "draft" } as PlanSnapshot["goals"][number]];
     snapshot.projects = [{ id: "p", name: "Project", goal_id: "g", archived_at: "2026-10-23" } as PlanSnapshot["projects"][number]];
-    snapshot.nodes = [{ id: "n", project_id: "p", tree_id: "tree", parent_id: null, title: "Move reference", description: "", planned_start: todayKey(), deadline: "2027-01-01", node_type: "task", status: "not_started" } as PlanNode];
+    snapshot.nodes = [{ id: "n", project_id: "p", tree_id: "tree", parent_id: null, title: "Move reference", description: "", planned_start: "2026-10-27", deadline: "2027-01-01", node_type: "task", status: "not_started" } as PlanNode];
     vi.mocked(planService.read).mockResolvedValue(snapshot);
     const safe = { ...preview, risks: [], requires_confirmation: false };
     vi.mocked(planService.previewManual).mockResolvedValue(safe);

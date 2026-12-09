@@ -13,6 +13,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
+pub(crate) mod dot;
+
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
 const APPOINTMENT_START: &str = "appointment_start_minute";
 const REFERENCE_DATE: &str = "reference_date";
@@ -922,18 +924,23 @@ fn apply_prepared(
         .map_err(err)?;
     let replay = check_base(&tx, p, canonical)?;
     if !replay {
-        let risks = apply_ops(&tx, p)?;
-        if !risks.is_empty() && !confirm {
-            return Err(
-                "此变更涉及目标、硬截止、重要优先级、固定时段、采用投入或实际状态/证据；请本人核实并在平台明确确认。".into(),
-            );
-        }
+        apply_confirmed_ops(&tx, p, confirm)?;
         let revision = state(&tx)?.1;
         tx.execute("INSERT INTO planning_receipts(package_id,package_json,applied_revision,applied_at) VALUES(?1,?2,?3,?4)",params![p.package_id,canonical,revision,now(&tx)?]).map_err(err)?;
     }
     let revision = state(&tx)?.1;
     tx.commit().map_err(err)?;
     Ok((replay, revision))
+}
+
+fn apply_confirmed_ops(db: &Connection, p: &PlanPackage, confirm: bool) -> Result<(), String> {
+    let risks = apply_ops(db, p)?;
+    if !risks.is_empty() && !confirm {
+        return Err(
+            "此变更涉及目标、硬截止、重要优先级、固定时段、采用投入或实际状态/证据；请本人核实并在平台明确确认。".into(),
+        );
+    }
+    Ok(())
 }
 
 fn feedback_snapshot_is_current(
@@ -1193,12 +1200,18 @@ pub fn handle_plan_request(
         .get("action")
         .and_then(Value::as_str)
         .ok_or("缺少计划动作。")?;
-    if window.label() != "main" && !matches!(action, "read_workspace") {
+    if window.label() != "main" && !matches!(action, "read_workspace" | "workspace_version") {
         return Err("此计划操作仅允许主窗口执行。".into());
     }
     let config = app.path().app_config_dir().map_err(err)?;
+    let _guard = super::master_lock::try_acquire(&config, false)?;
+    super::master_lock::refuse_staged_restore(&config)?;
     let path = config.join(super::DATABASE_FILE);
-    let mut db = open_db(&path, action == "read_workspace")?;
+    let mut db = open_db(&path, matches!(action, "read_workspace" | "workspace_version"))?;
+    if action == "workspace_version" {
+        let (master_id, revision, _) = state(&db)?;
+        return Ok(json!({ "master_id": master_id, "revision": revision }));
+    }
     let exchange = exchange_directory(&db, &config, false)?;
     match action {
         "read_workspace" => snapshot(&db, &exchange),

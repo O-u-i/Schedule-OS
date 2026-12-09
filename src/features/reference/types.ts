@@ -61,4 +61,5 @@ export interface ReferenceResponse {
   schedule: ReferenceSchedulePackage | null;
   error: string | null;
   source_id: string | null;
+  snapshot_only?: boolean;
 }

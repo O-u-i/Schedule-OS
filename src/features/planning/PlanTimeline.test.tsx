@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { I18nProvider } from "../../shared/i18n";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlanTimeline } from "./PlanTimeline";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -13,9 +13,36 @@ const makeNode = (id: string, data: Partial<PlanNode> = {}): PlanNode => ({
   deadline: null, estimate_minutes: null, scheduled_date: null, acceptance_criteria: "", include_in_progress: 0, ...data
 });
 const window = { start: "2026-10-21", end: "2026-10-27" };
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
+beforeEach(() => {
+  vi.setSystemTime(new Date("2026-10-21T00:00:00Z"));
+});
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe("single planning route", () => {
+  it("keeps elapsed actions on their original timeline dates and editable", async () => {
+    vi.setSystemTime(new Date("2026-10-24T04:00:00Z"));
+    const nodes = [
+      makeNode("Synthetic past action", { planned_start: "2026-10-22", status: "completed" }),
+      makeNode("Synthetic past deadline", { deadline: "2026-10-21" }),
+      makeNode("Synthetic outside range", { planned_start: "2026-10-20" })
+    ];
+    const original = structuredClone(nodes);
+    const changeDate = vi.fn(async () => undefined);
+    const user = userEvent.setup();
+    render(<PlanTimeline nodes={nodes} window={window} statusFor={node => node.status === "completed" ? "completed" : "unseen"} onDateChange={changeDate} />);
+    const card = screen.getByRole("button", { name: "Synthetic past action" });
+    expect(card).toBeVisible();
+    expect(card.closest("[data-date]")).toHaveAttribute("data-date", "2026-10-22");
+    expect(screen.getByText("Synthetic past deadline")).toBeVisible();
+    expect(screen.queryByText("Synthetic outside range")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "时间线归档" })).not.toBeInTheDocument();
+    await user.dblClick(card);
+    expect(screen.getByLabelText("参考日期")).toHaveValue("2026-10-22");
+    expect(screen.getByRole("combobox")).toHaveTextContent("已完成");
+    expect(changeDate).not.toHaveBeenCalled();
+    expect(nodes).toEqual(original);
+  });
+
   it("shows the action without legacy date prefixes or deadline disclaimers", () => {
     const title = "10/22｜09:30 制作纸模｜不是学校截止";
     const node = makeNode("demo-action", { planned_start: "2026-10-22", title });

@@ -2,8 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WeeklyReference } from "./WeeklyReference";
-import { buildReferenceWeek, DEFAULT_REFERENCE_TEMPLATE } from "./weeklyReferenceDomain";
-import { weeklyReferenceService } from "./weeklyReferenceService";
+import { buildReferenceWeek } from "./weeklyReferenceDomain";
 import { agendaService, type RoutineEvent } from "../routine/agendaService";
 import { I18nProvider } from "../../shared/i18n";
 import { invoke } from "@tauri-apps/api/core";
@@ -18,15 +17,9 @@ vi.mock("../routine/agendaService", () => ({ agendaService: {
 } }));
 
 const course = (id: string, day = 1, start = 480, end = 600): FixedConstraint => ({ id, title: `课程 ${id}`, day_of_week: day, start_minute: start, end_minute: end, start_date: null, end_date: null, status: "active" });
-function makeDataTransfer() {
-  const values: Record<string, string> = {};
-  return { get types() { return Object.keys(values); }, setData: (type: string, value: string) => { values[type] = value; }, getData: (type: string) => values[type] ?? "", effectAllowed: "", dropEffect: "" };
-}
-function dragEvent(type: string, dataTransfer: ReturnType<typeof makeDataTransfer>, clientY = 0) {
-  const event = new Event(type, { bubbles: true, cancelable: true });
-  Object.defineProperties(event, { dataTransfer: { value: dataTransfer }, clientY: { value: clientY } });
-  return event;
-}
+const LEGACY_KEY = "scheduleos.weekly-reference.v1";
+const BLOCKS_KEY = "scheduleos.weekly-reference.v2";
+const syntheticBlock = { id: "synthetic-block", title: "Synthetic routine", days: [1], start: 540, end: 600, parked: false };
 
 describe("weekly reference, separate from check-ins", () => {
   beforeEach(() => {
@@ -119,6 +112,7 @@ describe("weekly reference, separate from check-ins", () => {
     expect(Database.load).not.toHaveBeenCalled();
     unmount();
     localStorage.setItem("scheduleos.locale", "en");
+    localStorage.setItem(LEGACY_KEY, JSON.stringify({ wake: 510 }));
     write.mockClear();
     render(<I18nProvider><WeeklyReference snapshot={{ constraints: [] }} today="2026-10-21" /></I18nProvider>);
     await user.click(screen.getAllByRole("button", { name: /Walk & stretch/ })[0]);
@@ -132,154 +126,168 @@ describe("weekly reference, separate from check-ins", () => {
       write.mockRestore();
     }
   });
-  it("keeps overlapping fixed periods intact, moves suggestions around them and adjusts the previous evening", () => {
-    const constraints = [course("early"), course("overlap", 1, 540, 660), course("lunch-class", 1, 720, 840), course("late-class", 2, 1140, 1260)];
+  it("keeps overlapping fixed periods and custom times intact and shows the conflict", () => {
+    const constraints = [course("early"), course("overlap", 1, 540, 660)];
     const original = structuredClone(constraints);
-    const days = buildReferenceWeek(constraints, "2026-10-21");
-    expect(days[0].earlyStart).toBe(true);
-    expect(days[0].overlaps).toBe(true);
-    const fixed = days[0].periods.filter(item => item.kind === "fixed");
-    expect(fixed.find(item => item.id === "early")).toMatchObject({ start: 480, end: 600, lanes: 2 });
-    expect(fixed.find(item => item.id === "overlap")).toMatchObject({ start: 540, end: 660, lane: 1 });
-    expect(days[0].periods.find(item => item.id === "morning")).toMatchObject({ start: 420, end: 435 });
-    expect(days[6].periods.find(item => item.id === "rest")).toMatchObject({ start: 1320, end: 1440 });
-    for (const day of days) for (const suggestion of day.periods.filter(item => item.kind === "suggestion")) {
-      expect(day.periods.filter(item => item.kind === "fixed").every(item => suggestion.end <= item.start || suggestion.start >= item.end)).toBe(true);
-    }
+    localStorage.setItem(BLOCKS_KEY, JSON.stringify([syntheticBlock]));
+    render(<WeeklyReference snapshot={{ constraints }} today="2026-10-21" />);
+    const monday = within(screen.getByRole("cell", { name: "2026-10-19" }));
+    expect(monday.getByRole("button", { name: /课程 early/ })).toHaveTextContent("08:00–10:00");
+    expect(monday.getByRole("button", { name: /课程 overlap/ })).toHaveTextContent("09:00–11:00");
+    expect(monday.getByRole("button", { name: /Synthetic routine/ })).toHaveTextContent("09:00–10:00");
+    expect(screen.getByText(/有时间冲突/)).toBeVisible();
     expect(constraints).toEqual(original);
   });
-  it("does not call an unregistered day free time or force suggestions into a full fixed day", () => {
-    const days = buildReferenceWeek([course("all-day", 1, 0, 1440)], "2026-10-21");
-    expect(days[0].periods.filter(item => item.kind === "fixed")).toHaveLength(1);
-    expect(days[0].periods.filter(item => item.kind === "fixed")[0]).toMatchObject({ start: 0, end: 1440 });
-    expect(days[0].overlaps).toBe(true);
-    expect(days[0].periods.some(item => item.kind === "suggestion")).toBe(false);
-    expect(days[0].unavailable).toContain("午餐");
-    expect(days[4].periods.some(item => item.kind === "fixed")).toBe(false);
-    expect(days[4].periods.some(item => item.kind === "sleep")).toBe(true);
-    render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-10-21" />);
+  it("shows fixed periods on their calendar date and does not treat blank space as free capacity", () => {
+    render(<WeeklyReference snapshot={{ constraints: [course("all-day", 1, 0, 1440)] }} today="2026-10-21" />);
+    expect(within(screen.getByRole("cell", { name: "2026-10-19" })).getByRole("button", { name: /课程 all-day/ })).toHaveTextContent("00:00–24:00");
+    expect(within(screen.getByRole("cell", { name: "2026-10-20" })).queryByRole("button")).not.toBeInTheDocument();
     expect(screen.getByText(/空白不代表可用容量/)).toBeInTheDocument();
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
   });
-  it("persists only the explicitly saved reference template and reuses it on another week", async () => {
+  it("starts with an empty template and reopens a named period on the chosen weekdays after saving", async () => {
     const user = userEvent.setup();
     const { unmount } = render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-10-21" />);
+    const grid = screen.getByRole("table", { name: "七天作息参考表" });
+    expect(within(grid).queryAllByRole("button")).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: "调整参考模板" }));
-    const wake = screen.getByLabelText("起床参考时间");
-    await user.clear(wake); await user.type(wake, "08:30");
+    await user.click(screen.getByRole("button", { name: "添加参考时段" }));
+    await user.type(screen.getByLabelText("名称"), "Synthetic study");
+    await user.click(screen.getByRole("checkbox", { name: "星期一" }));
+    await user.click(screen.getByRole("checkbox", { name: "星期日" }));
+    await user.type(screen.getByLabelText("开始时间"), "06:15");
+    await user.type(screen.getByLabelText("结束时间"), "07:00");
+    expect(within(grid).queryByRole("button", { name: /Synthetic study/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "保存参考模板" }));
-    expect(screen.getByRole("status")).toHaveTextContent("参考模板已保存到本机；运动时间仍只是可调整参考。未创建计划或打卡。");
-    expect(weeklyReferenceService.read().template.wake).toBe(510);
-    expect(Object.keys(localStorage)).toEqual(["scheduleos.weekly-reference.v1"]);
+    expect(screen.getByRole("status")).toHaveTextContent("参考模板已保存到本机");
     unmount();
     render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-11-01" />);
-    expect(screen.getAllByText((_, element) => element?.tagName === "TIME" && element.textContent === "08:30–08:45")).toHaveLength(7);
+    for (const date of ["2026-10-26", "2026-11-01"]) {
+      const cell = screen.getByRole("cell", { name: date });
+      const period = within(cell).getByRole("button", { name: /Synthetic study/ });
+      expect(period).toHaveAttribute("draggable", "false");
+      expect(period).toHaveTextContent("06:15–07:00");
+    }
+    expect(screen.getAllByRole("button", { name: /Synthetic study/ })).toHaveLength(2);
+    expect(agendaService.createScheduled).not.toHaveBeenCalled();
+    expect(agendaService.checkIn).not.toHaveBeenCalled();
   });
   it("keeps malformed stored data untouched and reports an explicit-save failure", async () => {
-    localStorage.setItem("scheduleos.weekly-reference.v1", "bad-original");
+    localStorage.setItem(BLOCKS_KEY, "bad-original");
     const user = userEvent.setup();
     render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-10-21" />);
-    expect(screen.getByRole("status")).toHaveTextContent("原内容未被覆盖");
-    expect(localStorage.getItem("scheduleos.weekly-reference.v1")).toBe("bad-original");
+    expect(screen.getByRole("status")).toHaveTextContent("原内容已保留");
     await user.click(screen.getByRole("button", { name: "调整参考模板" }));
-    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
     await user.click(screen.getByRole("button", { name: "保存参考模板" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("参考模板未能保存");
-    write.mockRestore();
-    expect(localStorage.getItem("scheduleos.weekly-reference.v1")).toBe("bad-original");
+    expect(screen.getByRole("alert")).toHaveTextContent("请重新打开后核对");
+    expect(localStorage.getItem(BLOCKS_KEY)).toBe("bad-original");
   });
-  it("rejects invalid times rather than silently normalizing them", () => {
-    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, wake: NaN })).toThrow("请填写有效的参考时间。");
-    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, bedtime: 180 })).toThrow("请填写有效的参考时间。");
-    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, quizDay: "7" as unknown as number })).toThrow("请填写有效的参考时间。");
-    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, weekdayMeals: { 1: { breakfast: 480 } as { lunch?: number } } })).toThrow("请填写有效的参考时间。");
-    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, sleepLatencyMinutes: 181 })).toThrow("请填写有效的参考时间。");
-    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, runningMinutes: 181 })).toThrow("请填写有效的参考时间。");
-    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, preparationMinutes: 181 })).toThrow("请填写有效的参考时间。");
+  it("keeps unselected weekdays and invalid overnight time drafts from being saved", async () => {
+    const user = userEvent.setup();
+    render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-10-21" />);
+    await user.click(screen.getByRole("button", { name: "调整参考模板" }));
+    await user.click(screen.getByRole("button", { name: "添加参考时段" }));
+    await user.type(screen.getByLabelText("名称"), "Synthetic overnight");
+    const save = screen.getByRole("button", { name: "保存参考模板" });
+    await user.click(save);
+    expect(screen.getByRole("alert")).toHaveTextContent("请至少选择一个星期");
+    await user.click(screen.getByRole("checkbox", { name: "星期日" }));
+    await user.type(screen.getByLabelText("开始时间"), "23:15");
+    await user.type(screen.getByLabelText("结束时间"), "00:15");
+    await user.click(save);
+    expect(screen.getByRole("alert")).toHaveTextContent("跨午夜请拆为两条");
     expect(localStorage.length).toBe(0);
+    await user.click(screen.getByRole("checkbox", { name: "结束于当天午夜（24:00）" }));
+    await user.click(save);
+    expect(within(screen.getByRole("cell", { name: "2026-10-25" })).getByRole("button", { name: /Synthetic overnight/ })).toHaveTextContent("23:15–24:00");
   });
-  it("adds new optional fields to an older local template without losing saved preferences", () => {
-    localStorage.setItem("scheduleos.weekly-reference.v1", JSON.stringify({ wake: 510, bedtime: 1350, lunch: 750, dinner: 1080, walk: 990 }));
-    const saved = weeklyReferenceService.read();
-    expect(saved.warning).toBe("");
-    expect(saved.template.wake).toBe(510);
-    expect(saved.template.englishStart).toBe(1140);
-    expect(saved.template.sleepMinutes).toBe(540);
-    expect(saved.template.runningDays).toEqual(DEFAULT_REFERENCE_TEMPLATE.runningDays);
-    expect(saved.template.fitnessDays).toEqual(DEFAULT_REFERENCE_TEMPLATE.fitnessDays);
-    expect(saved.template.ballDays).toEqual([]);
-    expect(localStorage.getItem("scheduleos.weekly-reference.v1")).not.toContain("englishStart");
+  it("previews a legacy week, explicitly copies its periods to an editable template, and can still reopen the original", async () => {
+    const original = JSON.stringify({
+      wake: 510, weekdayWake: { 7: 540 }, pendingReference: "Synthetic legacy note", weeklyReference: "Synthetic week note",
+      weeklyReferenceWeek: "2026-10-19", periodOverrides: { "2026-10-19:lunch": 810 }
+    });
+    localStorage.setItem(LEGACY_KEY, original);
+    const user = userEvent.setup();
+    const snapshot = { constraints: [course("Legacy fixed")] };
+    const { unmount } = render(<WeeklyReference snapshot={snapshot} today="2026-10-21" />);
+    let monday = screen.getByRole("cell", { name: "2026-10-19" });
+    expect(within(monday).getByRole("button", { name: /午餐/ })).toHaveTextContent("13:30–14:00");
+    expect(screen.getByText("Synthetic week note")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "转换本周旧模板" }));
+    expect(screen.getByRole("button", { name: "下一周" })).toBeDisabled();
+    expect(localStorage.getItem(BLOCKS_KEY)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(localStorage.getItem(LEGACY_KEY)).toBe(original);
+    await user.click(screen.getByRole("button", { name: "转换本周旧模板" }));
+    const editor = screen.getByRole("form", { name: "调整参考模板" });
+    expect(within(editor).queryByText("课程 Legacy fixed")).not.toBeInTheDocument();
+    const lunch = within(editor).getAllByRole("button", { name: "编辑 午餐" }).find(button => within(button.closest("li")!).queryByText("13:30–14:00"))!;
+    await user.click(lunch);
+    expect(within(editor).getByLabelText("开始时间")).toHaveValue("13:30");
+    await user.clear(within(editor).getByLabelText("名称"));
+    await user.type(within(editor).getByLabelText("名称"), "Synthetic meal");
+    await user.click(within(editor).getByRole("button", { name: "保存参考模板" }));
+    expect(within(monday).getByRole("button", { name: /Synthetic meal/ })).toHaveTextContent("13:30–14:00");
+    expect(localStorage.getItem(LEGACY_KEY)).toBe(original);
+    unmount();
+
+    render(<WeeklyReference snapshot={snapshot} today="2026-10-21" />);
+    monday = screen.getByRole("cell", { name: "2026-10-19" });
+    expect(within(monday).getByRole("button", { name: /Synthetic meal/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "查看旧模板" }));
+    expect(within(monday).getByRole("button", { name: /午餐/ })).toHaveTextContent("13:30–14:00");
+    expect(screen.getByText("Synthetic legacy note")).toBeVisible();
   });
-  it("requires weekly running and fitness references while keeping ball sport optional", () => {
-    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, runningDays: [] })).toThrow("请填写有效的参考时间。");
-    expect(() => weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, fitnessDays: [] })).toThrow("请填写有效的参考时间。");
-    weeklyReferenceService.save({ ...DEFAULT_REFERENCE_TEMPLATE, ballDays: [] });
-    expect(weeklyReferenceService.read().template.ballDays).toEqual([]);
+  it("lets a user edit, park, restore and delete a named period, only on save", async () => {
+    localStorage.setItem(BLOCKS_KEY, JSON.stringify([syntheticBlock]));
+    const user = userEvent.setup();
+    const snapshot = { constraints: [] };
+    const { unmount } = render(<WeeklyReference snapshot={snapshot} today="2026-10-21" />);
+    const editTemplate = () => user.click(screen.getByRole("button", { name: "调整参考模板" }));
+    const save = () => user.click(screen.getByRole("button", { name: "保存参考模板" }));
+    const card = () => screen.queryByRole("button", { name: /Synthetic routine 09:00/ });
+    await editTemplate();
+    await user.click(screen.getByRole("button", { name: "编辑 Synthetic routine" }));
+    await user.clear(screen.getByLabelText("名称"));
+    await user.type(screen.getByLabelText("名称"), "Revised routine");
+    await user.click(screen.getByRole("checkbox", { name: "星期日" }));
+    await user.click(screen.getByRole("checkbox", { name: "星期一" }));
+    await user.click(screen.getByRole("button", { name: "停放参考时段" }));
+    expect(card()).toBeVisible();
+    await save();
+    expect(card()).not.toBeInTheDocument();
+    unmount();
+
+    render(<WeeklyReference snapshot={snapshot} today="2026-10-21" />);
+    expect(screen.queryByRole("button", { name: /Revised routine 09:00/ })).not.toBeInTheDocument();
+    await editTemplate();
+    expect(screen.getByText("已停放")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "恢复参考时段" }));
+    await save();
+    const sunday = within(screen.getByRole("cell", { name: "2026-10-25" }));
+    expect(sunday.getByRole("button", { name: /Revised routine/ })).toHaveTextContent("09:00–10:00");
+    await editTemplate();
+    await user.click(screen.getByRole("button", { name: "删除 Revised routine" }));
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(sunday.getByRole("button", { name: /Revised routine/ })).toBeVisible();
+    await editTemplate();
+    await user.click(screen.getByRole("button", { name: "删除 Revised routine" }));
+    await save();
+    expect(sunday.queryByRole("button", { name: /Revised routine/ })).not.toBeInTheDocument();
+    expect(localStorage.getItem(BLOCKS_KEY)).toBe("[]");
+    expect(agendaService.createScheduled).not.toHaveBeenCalled();
+    expect(agendaService.checkIn).not.toHaveBeenCalled();
   });
-  it("persists a moved routine period as a date-specific template override", () => {
-    weeklyReferenceService.movePeriod("2026-10-24", "2026-10-20", "running", 480);
-    expect(weeklyReferenceService.read().template.periodOverrides).toEqual({ "2026-10-24:running": -1, "2026-10-20:running": 480 });
-    expect(buildReferenceWeek([], "2026-10-21", weeklyReferenceService.read().template)[1].periods.find(item => item.id === "running")?.start).toBe(480);
-  });
-  it("rejects a routine template drop onto fixed time without changing the saved template", () => {
-    expect(() => weeklyReferenceService.movePeriod("2026-10-24", "2026-10-20", "running", 540, [course("fixed", 2, 480, 600)])).toThrow("该半小时时段被固定安排或睡眠占用，请选择其他时段。");
-    expect(weeklyReferenceService.read().template.periodOverrides).toEqual({});
-  });
-  it("drops a pending item into the matching weekday and half-hour slot through the agenda service", async () => {
-    const pending: RoutineEvent = { id: "temp", title: "FE paper", scheduledDate: null, startMinute: null, endMinute: null, status: "pending", updatedAt: "v1" };
-    vi.mocked(agendaService.listPending).mockResolvedValue([pending]);
-    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
-    const { container } = render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-10-21" />);
-    try {
-      const item = await screen.findByRole("button", { name: /FE paper/ });
-      const transfer = makeDataTransfer();
-      fireEvent(item, dragEvent("dragstart", transfer));
-      const target = container.querySelector<HTMLElement>('[data-reference-date="2026-10-22"]')!;
-      vi.spyOn(target, "getBoundingClientRect").mockReturnValue({ x: 0, y: 100, top: 100, left: 0, right: 200, bottom: 1252, width: 200, height: 1152, toJSON: () => ({}) });
-      fireEvent(target, dragEvent("drop", transfer, 124));
-      await waitFor(() => expect(agendaService.schedule).toHaveBeenCalledWith("temp", { date: "2026-10-22", startMinute: 450, endMinute: null, expectedUpdatedAt: "v1" }));
-      expect(agendaService.updateScheduled).not.toHaveBeenCalled();
-      expect(container.querySelectorAll('[data-reference-date="2026-10-22"] [draggable="true"]')).toBeTruthy();
-    } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
-  });
-  it("moves a scheduled one-time item by updating the same linked record and preserving its duration", async () => {
-    const meeting: RoutineEvent = { id: "meeting", title: "FE meeting", scheduledDate: "2026-10-22", startMinute: 780, endMinute: 840, status: "scheduled", updatedAt: "v2" };
-    vi.mocked(agendaService.listRange).mockResolvedValue([meeting]);
-    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
-    const { container } = render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-10-21" />);
-    try {
-      const item = await screen.findByRole("button", { name: /FE meeting/ });
-      expect(item).toHaveAttribute("draggable", "true");
-      const transfer = makeDataTransfer();
-      fireEvent(item, dragEvent("dragstart", transfer));
-      const target = container.querySelector<HTMLElement>('[data-reference-date="2026-10-22"]')!;
-      vi.spyOn(target, "getBoundingClientRect").mockReturnValue({ x: 0, y: 100, top: 100, left: 0, right: 200, bottom: 1252, width: 200, height: 1152, toJSON: () => ({}) });
-      fireEvent(target, dragEvent("drop", transfer, 124));
-      await waitFor(() => expect(agendaService.updateScheduled).toHaveBeenCalledWith("meeting", {
-        date: "2026-10-22", startMinute: 450, endMinute: 510, title: "FE meeting", expectedUpdatedAt: "v2"
-      }));
-      expect(agendaService.schedule).not.toHaveBeenCalled();
-      expect(agendaService.createPending).not.toHaveBeenCalled();
-    } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
-  });
-  it("keeps the same reference cards when an unknown-end temporary item is moved", async () => {
-    const item: RoutineEvent = { id: "research", title: "Research exam options", scheduledDate: "2026-10-25", startMinute: 540, endMinute: null, status: "scheduled", updatedAt: "v1" };
-    vi.mocked(agendaService.listRange).mockResolvedValue([item]);
-    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
-    const { container } = render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-10-25" />);
-    try {
-      const event = await screen.findByRole("button", { name: /Research exam options/ });
-      const sunday = container.querySelector<HTMLElement>('[data-reference-date="2026-10-25"]')!;
-      expect(within(sunday).getByRole("button", { name: /周末小考/ })).toBeInTheDocument();
-      const before = Array.from(sunday.querySelectorAll<HTMLElement>(".is-suggestion,.is-exercise"), element => [element.textContent, element.style.top]);
-      vi.mocked(agendaService.listRange).mockResolvedValue([{ ...item, startMinute: 780, updatedAt: "v2" }]);
-      const transfer = makeDataTransfer();
-      fireEvent(event, dragEvent("dragstart", transfer));
-      fireEvent(sunday, dragEvent("drop", transfer, 288));
-      window.dispatchEvent(new CustomEvent("personal-schedule-data-changed", { detail: { entity: "schedule" } }));
-      await waitFor(() => expect(screen.getByRole("button", { name: /Research exam options/ })).toHaveTextContent("13:00"));
-      expect(Array.from(sunday.querySelectorAll<HTMLElement>(".is-suggestion,.is-exercise"), element => [element.textContent, element.style.top])).toEqual(before);
-    } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
+  it("does not overwrite an updated template when an older open editor tries to save", async () => {
+    localStorage.setItem(BLOCKS_KEY, JSON.stringify([syntheticBlock]));
+    const user = userEvent.setup();
+    render(<WeeklyReference snapshot={{ constraints: [] }} today="2026-10-21" />);
+    await user.click(screen.getByRole("button", { name: "调整参考模板" }));
+    const latest = JSON.stringify([{ ...syntheticBlock, title: "Concurrent synthetic change" }]);
+    localStorage.setItem(BLOCKS_KEY, latest);
+    await user.click(screen.getByRole("button", { name: "保存参考模板" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("参考模板已变化");
+    expect(localStorage.getItem(BLOCKS_KEY)).toBe(latest);
   });
   it("shows a dated temporary event without a fake clock position and opens half-hour editing", async () => {
     const show = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
@@ -293,7 +301,8 @@ describe("weekly reference, separate from check-ins", () => {
       expect(card).toHaveTextContent("时间待定");
       expect(card).toHaveTextContent("0.5 h");
       expect(container.querySelector('[data-reference-date="2026-10-27"]')).not.toContainElement(card);
-      await userEvent.dblClick(card);
+      expect(card).toHaveAttribute("draggable", "false");
+      await userEvent.click(card);
       const editor = screen.getByRole("dialog", { name: "临时日程编辑" });
       expect(within(editor).getByLabelText("开始时间（可稍后设置）")).toHaveValue("");
       expect(within(editor).getByLabelText("时长（小时）")).toHaveValue(0.5);
@@ -329,19 +338,40 @@ describe("weekly reference, separate from check-ins", () => {
       if (close) Object.defineProperty(HTMLDialogElement.prototype, "close", close); else Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
     }
   });
-  it("moves a routine template block through the date override while fixed classes stay locked", async () => {
-    const { container } = render(<WeeklyReference snapshot={{ constraints: [course("class", 2, 480, 600)] }} today="2026-10-21" />);
-    const source = container.querySelector<HTMLElement>('[data-reference-date="2026-10-24"]')!;
-    const target = container.querySelector<HTMLElement>('[data-reference-date="2026-10-20"]')!;
-    const run = source.querySelector<HTMLButtonElement>('[title*="晨跑"]')!;
-    expect(run).toHaveAttribute("draggable", "true");
-    expect(target.querySelector('[title*="课程 class"]')).toHaveAttribute("draggable", "false");
-    const transfer = makeDataTransfer();
-    fireEvent(run, dragEvent("dragstart", transfer));
-    vi.spyOn(target, "getBoundingClientRect").mockReturnValue({ x: 0, y: 100, top: 100, left: 0, right: 200, bottom: 1252, width: 200, height: 1152, toJSON: () => ({}) });
-    fireEvent(target, dragEvent("drop", transfer, 244));
-    await waitFor(() => expect(weeklyReferenceService.read().template.periodOverrides).toEqual({ "2026-10-24:running": -1, "2026-10-20:running": 600 }));
-    expect(screen.getByText("参考模板时段已调整；固定课表和临时事项未修改。")).toBeInTheDocument();
+  it("rejects drag interaction for both legacy and custom reference cards without changing storage", () => {
+    const legacy = JSON.stringify({ wake: 510 });
+    localStorage.setItem(LEGACY_KEY, legacy);
+    const snapshot = { constraints: [course("class")] };
+    const { unmount } = render(<WeeklyReference snapshot={snapshot} today="2026-10-21" />);
+    const monday = screen.getByRole("cell", { name: "2026-10-19" });
+    const tuesday = screen.getByRole("cell", { name: "2026-10-20" });
+    const oldBlock = within(monday).getByRole("button", { name: /午餐/ });
+    expect(oldBlock).toHaveAttribute("draggable", "false");
+    expect(within(monday).getByRole("button", { name: /课程 class/ })).toHaveAttribute("draggable", "false");
+    const dataTransfer = {
+      types: ["application/x-scheduleos-template-period"],
+      setData: vi.fn(),
+      getData: () => JSON.stringify({ id: "lunch", sourceDate: "2026-10-19" })
+    };
+    fireEvent.dragStart(oldBlock, { dataTransfer });
+    expect(dataTransfer.setData).not.toHaveBeenCalled();
+    expect(fireEvent.dragOver(tuesday, { dataTransfer })).toBe(true);
+    fireEvent.drop(tuesday, { dataTransfer });
+    expect(localStorage.getItem(LEGACY_KEY)).toBe(legacy);
+    expect(localStorage.getItem(BLOCKS_KEY)).toBeNull();
+    unmount();
+
+    const custom = JSON.stringify([syntheticBlock]);
+    localStorage.setItem(BLOCKS_KEY, custom);
+    render(<WeeklyReference snapshot={snapshot} today="2026-10-21" />);
+    const customBlock = screen.getByRole("button", { name: /Synthetic routine/ });
+    fireEvent.dragStart(customBlock, { dataTransfer });
+    fireEvent.drop(screen.getByRole("cell", { name: "2026-10-20" }), { dataTransfer });
+    expect(customBlock).toHaveAttribute("draggable", "false");
+    expect(dataTransfer.setData).not.toHaveBeenCalled();
+    expect(localStorage.getItem(BLOCKS_KEY)).toBe(custom);
+    expect(agendaService.schedule).not.toHaveBeenCalled();
+    expect(agendaService.updateScheduled).not.toHaveBeenCalled();
   });
   it("uses localized weekday names and preserves user-authored course names", () => {
     localStorage.setItem("scheduleos.locale", "en");
@@ -372,7 +402,7 @@ describe("weekly reference, separate from check-ins", () => {
   });
   it("keeps all English UI and diagnostics pure while preserving authored data and making no database or native requests", async () => {
     localStorage.setItem("scheduleos.locale", "en");
-    localStorage.setItem("scheduleos.weekly-reference.v1", "bad-original");
+    localStorage.setItem(LEGACY_KEY, "bad-original");
     const snapshot = { constraints: [
       { ...course("overlap-a"), title: "课程原文" },
       { ...course("overlap-b", 1, 540, 660), title: "课程原文" },
@@ -389,17 +419,25 @@ describe("weekly reference, separate from check-ins", () => {
     assertPure();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Adjust reference template" }));
+    await user.click(screen.getByRole("button", { name: "Add reference period" }));
     assertPure();
+    await user.click(screen.getByRole("button", { name: "Save reference template" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a name for the reference period.");
+    assertPure();
+    await user.click(screen.getByRole("button", { name: "Delete New reference period" }));
     const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+    try {
+      await user.click(screen.getByRole("button", { name: "Save reference template" }));
+      expect(screen.getByRole("alert")).toHaveTextContent("The reference template could not be saved");
+      assertPure();
+    } finally { write.mockRestore(); }
     await user.click(screen.getByRole("button", { name: "Save reference template" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("The reference template could not be saved");
-    assertPure(); write.mockRestore();
-    await user.click(screen.getByRole("button", { name: "Save reference template" }));
-    expect(screen.getByRole("status")).toHaveTextContent("No check-in tasks were created");
+    expect(screen.getByText(/No check-in tasks were created/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Next week" }));
     assertPure();
     expect(snapshot).toEqual(before);
-    expect(Object.keys(localStorage).sort()).toEqual(["scheduleos.locale", "scheduleos.weekly-reference.v1"]);
+    expect(Object.keys(localStorage).sort()).toEqual(["scheduleos.locale", LEGACY_KEY, BLOCKS_KEY]);
+    expect(localStorage.getItem(LEGACY_KEY)).toBe("bad-original");
     expect(invoke).not.toHaveBeenCalled();
     expect(Database.load).not.toHaveBeenCalled();
   });

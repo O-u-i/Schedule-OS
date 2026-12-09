@@ -10,7 +10,7 @@ Schedule OS 是一款 Windows 本地计划应用，供个人使用。你可以�
 
 打开 [GitHub Releases](https://github.com/O-u-i/Schedule-OS/releases/latest)，在 `Assets` 中下载以 `_x64-setup.exe` 结尾的 Windows 安装包。
 
-目前公开安装包是 **v2.3.0**，仓库源码为 **2.6.1**。下文介绍的是源码中的功能；要试用 Markdown 目标大纲、每周作息参考或本地计划交换，请从源码运行。当前源码默认使用简体中文，可在应用内切换到英文。
+目前公开安装包是 **v2.3.0**，仓库源码为 **2.7.0**。下文介绍的是源码中的功能；要试用 Markdown 目标大纲、每周作息参考或本地计划交换，请从源码运行。当前源码默认使用简体中文，可在应用内切换到英文。
 
 ## 从一个项目开始
 
@@ -34,8 +34,9 @@ Schedule OS 是一款 Windows 本地计划应用，供个人使用。你可以�
 
 已采用的计划、日程和实际记录由本机 SQLite 保存。应用没有云同步、多人协作或内置规划模型。
 
-- 备份或换机：在「设置 → 数据迁移与恢复」导出或恢复 ZIP。升级前建议先备份。Markdown 参考文件需另行备份；每周作息参考模板不在 ZIP 内，换机后需重新设置。
+- 在「设置 → 数据迁移与恢复」导出或恢复 ZIP。数据包包含项目和工作树画布、日历和实际记录、每周作息模板，以及参考大纲、排期快照和审阅标记。恢复后可直接查看参考快照。换机后若需继续实时刷新，请另行带上原始 Markdown 文件和排期文件，然后重新选择大纲入口。
 - 交换计划：在「设置 → 与 Athena 交换」选择 Git 工作树之外的本机目录，导出 `snapshot.json`。外部工具可据此准备 `*.plan.json`；在应用里核对差异并确认后才会写入主本。如果主本已变化，重新导出快照并预览新包。详见 [计划交换协议](docs/planning-bridge.md)。
+- Dot 联动默认关闭。启用后可现读日历、临时日程与计划，并可另行授权新增一次性日程；保存不会主动推送。详见 [Dot 本机协议](docs/dot-pilot.md)。
 
 真实计划、健康资料、数据库、交换文件和备份请放在 Git 工作树之外，不要作为问题附件上传。
 
@@ -47,8 +48,10 @@ Schedule OS 是一款 Windows 本地计划应用，供个人使用。你可以�
 git clone https://github.com/O-u-i/Schedule-OS.git
 cd Schedule-OS
 npm.cmd ci
-npm.cmd run tauri dev
+npm.cmd run tauri:dev
 ```
+
+开发版使用独立的应用标识和数据库目录，首次启动时数据为空；如需在开发版复现现有数据，请从正式版通过“设置 → 数据迁移与恢复”导出备份，再在开发版导入。
 
 提交改动前可运行这些检查：
 
@@ -61,7 +64,7 @@ npm.cmd run build
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-运行 `npm.cmd run tauri -- build --bundles nsis` 可生成 Windows 单用户安装包。构建完成后，托盘、缩略窗和数据升级仍需在 Windows 上单独验收。
+运行 `npm.cmd run tauri:installer` 可生成 Windows 单用户安装包，并复制到项目根目录的 `installers/`。平时查看修复运行开发版即可；只有验收正式安装、升级流程时才需要安装该 EXE。`installers/` 已由 Git 忽略。
 
 界面使用 React 和 TypeScript，桌面端使用 Tauri 2 与 Rust。更多细节见 [工作树设计](docs/worktree-architecture.md) 和 [变更记录](CHANGELOG.md)。
 

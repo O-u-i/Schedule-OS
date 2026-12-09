@@ -7,6 +7,7 @@ import { writeAgendaDrag } from "./agendaDrag";
 import { referenceClock } from "../planning/weeklyReferenceDomain";
 import { agendaLink } from "./agendaNavigation";
 import { AgendaEventEditor } from "./AgendaEventEditor";
+import { observeAgendaRevision } from "./observeAgendaRevision";
 import "./routine-agenda.css";
 
 interface Props { startDate: string; endDate: string; selectedDate: string; scope?: "day" | "range"; openEventId?: string; onEventOpened?: () => void; onEventsChange?: (events: RoutineEvent[]) => void; showScheduledEvents?: boolean }
@@ -40,6 +41,7 @@ export function RoutineAgendaPanel({ startDate, endDate, selectedDate, scope = "
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
     void reload().catch(cause => { if (alive.current && activeRange.current === rangeKey) setError(cause instanceof Error ? cause.message : t("临时日程读取失败。")); });
+    return observeAgendaRevision(reload);
   }, [rangeKey, reload, t]);
   useEffect(() => {
     const onChange = (event: Event) => {

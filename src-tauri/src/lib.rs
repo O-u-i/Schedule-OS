@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+mod master_lock;
 mod planning;
 mod private_output;
 mod reference;
@@ -8,13 +9,14 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags};
+use sqlx::{sqlite::{SqliteConnectOptions, SqlitePoolOptions}, ConnectOptions};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager,
 };
 use tauri_plugin_autostart::MacosLauncher;
-use tauri_plugin_sql::{Migration, MigrationKind};
+use tauri_plugin_sql::{DbInstances, DbPool, Migration, MigrationKind};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -32,7 +34,10 @@ const PACKAGE_MANIFEST_FILE: &str = "manifest.json";
 const PACKAGE_UI_STATE_FILE: &str = "ui-state.json";
 const PACKAGE_README_FILE: &str = "README.txt";
 const PACKAGE_FORMAT: &str = "personal-schedule-os-data-package";
-const PACKAGE_SCHEMA_VERSION: u64 = 14;
+const PACKAGE_SCHEMA_VERSION: u64 = 16;
+const MAX_PACKAGE_UI_BYTES: u64 = 1024 * 1024;
+const MAX_PACKAGE_DB_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const WEEKLY_TEMPLATE_KEY: &str = "scheduleos.weekly-reference";
 
 fn validate_restore_database(path: &Path) -> Result<u64, String> {
     let connection = Connection::open_with_flags(
@@ -97,6 +102,21 @@ fn validate_restore_database(path: &Path) -> Result<u64, String> {
     if version >= 14 {
         if let Some(column) = missing_required_column(&connection, "agenda_items", &["duration_minutes"])? {
             return Err(format!("备份缺少作息数据列：agenda_items.{column}"));
+        }
+    }
+    if version >= 15 {
+        for (table, columns) in [
+            ("dot_binding", &["singleton", "project_id", "agenda_id", "allow_write"][..]),
+            ("dot_reference_receipts", &["request_id", "request_json", "receipt_json"][..]),
+        ] {
+            if let Some(column) = missing_required_column(&connection, table, columns)? {
+                return Err(format!("备份缺少 Dot 联动数据列：{table}.{column}"));
+            }
+        }
+    }
+    if version >= 16 {
+        if let Some(column) = missing_required_column(&connection, "reference_state", &["singleton", "state_json"])? {
+            return Err(format!("备份缺少参考模块数据列：reference_state.{column}"));
         }
     }
     Ok(version)
@@ -232,8 +252,14 @@ fn write_data_package(
     if !ui_state.is_object() {
         return Err("界面状态必须是 JSON 对象。".into());
     }
+    if ui_state_json.len() as u64 > MAX_PACKAGE_UI_BYTES {
+        return Err("界面状态超过数据包大小限制。".into());
+    }
+    if fs::metadata(database).map_err(|error| error.to_string())?.len() > MAX_PACKAGE_DB_BYTES {
+        return Err("数据库超过数据包大小限制。".into());
+    }
 
-    let output = File::create(destination).map_err(|error| format!("无法创建数据包：{error}"))?;
+    let output = File::create_new(destination).map_err(|error| format!("无法创建数据包：{error}"))?;
     let mut archive = ZipWriter::new(output);
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
@@ -268,11 +294,7 @@ fn write_data_package(
         .start_file(PACKAGE_UI_STATE_FILE, options)
         .map_err(|error| format!("无法写入界面状态：{error}"))?;
     archive
-        .write_all(
-            serde_json::to_string_pretty(&ui_state)
-                .map_err(|error| format!("无法生成界面状态：{error}"))?
-                .as_bytes(),
-        )
+        .write_all(ui_state_json.as_bytes())
         .map_err(|error| format!("无法写入界面状态：{error}"))?;
 
     archive
@@ -280,7 +302,7 @@ fn write_data_package(
         .map_err(|error| format!("无法写入数据包说明：{error}"))?;
     archive
         .write_all(
-            "Personal Schedule OS 数据包\r\n\r\n包内文件均位于同一级目录：\r\n- personal-schedule-os.sqlite3：全部项目、安排、文件夹、节点、连线和应用设置\r\n- ui-state.json：文件夹折叠等界面状态\r\n- manifest.json：数据包版本信息\r\n\r\n推荐恢复方式：在另一台电脑安装 Personal Schedule OS，打开“设置 > 数据迁移”，直接选择本 ZIP 数据包。无需手动复制文件到多个系统目录。\r\n如果已经解压，也可以在恢复窗口选择同目录内的 personal-schedule-os.sqlite3。\r\n"
+            "Personal Schedule OS 数据包\r\n\r\n- personal-schedule-os.sqlite3 保存项目、工作树画布、日历、实际记录、每周作息模板、参考大纲和排期快照。\r\n- ui-state.json 保存文件夹折叠状态和参考审阅标记。\r\n- manifest.json 记录数据包版本。\r\n\r\n在兼容版本中打开“设置 > 数据迁移与恢复”并选择本 ZIP。参考快照可直接查看，实时刷新需要重新选择原始 Markdown 入口。\r\n"
                 .as_bytes(),
         )
         .map_err(|error| format!("无法写入数据包说明：{error}"))?;
@@ -332,13 +354,16 @@ fn extract_data_package(source: &Path, staged_database: &Path) -> Result<String,
         let mut database_entry = archive
             .by_name(PACKAGE_DATABASE_FILE)
             .map_err(|_| "数据包缺少数据库文件。".to_string())?;
-        if database_entry.is_dir() {
+        if database_entry.is_dir() || database_entry.size() > MAX_PACKAGE_DB_BYTES {
             return Err("数据包中的数据库条目无效。".into());
         }
         let mut staged = File::create(staged_database)
             .map_err(|error| format!("无法创建恢复暂存文件：{error}"))?;
-        io::copy(&mut database_entry, &mut staged)
+        let copied = io::copy(&mut Read::by_ref(&mut database_entry).take(MAX_PACKAGE_DB_BYTES + 1), &mut staged)
             .map_err(|error| format!("无法解压数据库：{error}"))?;
+        if copied > MAX_PACKAGE_DB_BYTES {
+            return Err("数据包中的数据库过大。".into());
+        }
         staged
             .flush()
             .map_err(|error| format!("无法保存恢复暂存文件：{error}"))?;
@@ -346,7 +371,7 @@ fn extract_data_package(source: &Path, staged_database: &Path) -> Result<String,
 
     let ui_state = match archive.by_name(PACKAGE_UI_STATE_FILE) {
         Ok(mut entry) => {
-            if entry.size() > 1024 * 1024 {
+            if entry.size() > MAX_PACKAGE_UI_BYTES {
                 return Err("数据包中的界面状态过大。".into());
             }
             let mut text = String::new();
@@ -395,6 +420,22 @@ fn show_window(app: &AppHandle, label: &str) -> Result<(), String> {
     window.set_focus().map_err(|error| error.to_string())
 }
 
+fn calendar_navigation(args: &[String]) -> Result<Option<String>, &'static str> {
+    if args.get(1).is_none_or(|command| command != "--open-calendar") {
+        return Ok(None);
+    }
+    if let [_, _, date] = args {
+        if chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok_and(|parsed|
+            parsed.to_string() == *date && ("1900-01-01"..="9998-12-31").contains(&date.as_str())) {
+            let hash = serde_json::json!(format!("#/calendar?date={date}"));
+            return Ok(Some(format!(
+                "if(location.hash!=={hash}){{location.hash={hash}}}else{{window.dispatchEvent(new HashChangeEvent('hashchange'))}}"
+            )));
+        }
+    }
+    Err("用法：--open-calendar YYYY-MM-DD（1900–9998）")
+}
+
 #[tauri::command]
 fn show_main_window(app: AppHandle) -> Result<(), String> {
     show_window(&app, "main")
@@ -411,10 +452,24 @@ fn backup_database(app: AppHandle, destination_path: String) -> Result<(), Strin
     ensure_sqlite_extension(&destination)?;
     let destination = private_output::checked_file_destination(&destination)?;
     let source = app_data_file(&app, DATABASE_FILE)?;
+    let config = source.parent().unwrap();
+    let _guard = master_lock::try_acquire(config, true)?;
+    master_lock::refuse_staged_restore(config)?;
     if !source.exists() {
         return Err("尚未找到可备份的数据库。".into());
     }
-    fs::copy(source, destination).map_err(|error| format!("备份数据库失败：{error}"))?;
+    if destination == source.canonicalize().map_err(|error| error.to_string())? {
+        return Err("备份不能覆盖当前主本。".into());
+    }
+    consistent_database_copy(&source, &destination)
+}
+
+fn consistent_database_copy(source: &Path, destination: &Path) -> Result<(), String> {
+    let db = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| format!("无法读取待备份的主本：{error}"))?;
+    db.busy_timeout(std::time::Duration::from_secs(5))
+        .and_then(|_| db.execute("VACUUM INTO ?1", [destination.to_string_lossy().as_ref()]))
+        .map_err(|error| format!("无法创建一致的主本备份：{error}"))?;
     Ok(())
 }
 
@@ -449,6 +504,21 @@ fn backup_before_v14_migration(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn backup_before_schema_migration(app: &AppHandle, target: u64) -> Result<(), String> {
+    let database = app_data_file(app, DATABASE_FILE)?;
+    let backup = app_data_file(app, &format!("personal-schedule-os.pre-v{target}.sqlite3"))?;
+    if !database.is_file() || backup.exists() { return Ok(()); }
+    let db = Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| format!("无法读取 v{target} 迁移前数据库：{error}"))?;
+    let version: u64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|error| format!("无法读取 v{target} 迁移前 schema：{error}"))?;
+    if version < target {
+        drop(db);
+        consistent_database_copy(&database, &backup)?;
+    }
+    Ok(())
+}
+
 fn backup_v13_database(database: &Path, backup: &Path) -> Result<(), String> {
     if !database.is_file() || backup.exists() { return Ok(()); }
     let connection = Connection::open_with_flags(
@@ -475,11 +545,29 @@ fn export_data_package(
     ensure_zip_extension(&destination)?;
     let destination = private_output::checked_file_destination(&destination)?;
     let source = app_data_file(&app, DATABASE_FILE)?;
+    export_package(source.parent().unwrap(), &destination, &ui_state_json, &exported_at)
+}
+
+fn export_package(config: &Path, destination: &Path, ui_state_json: &str, exported_at: &str) -> Result<(), String> {
+    let source = config.join(DATABASE_FILE);
+    let _guard = master_lock::try_acquire(config, true)?;
+    master_lock::refuse_staged_restore(config)?;
     if !source.is_file() {
         return Err("尚未找到可导出的数据库。".into());
     }
-    if let Err(error) = write_data_package(&source, &destination, &ui_state_json, &exported_at) {
-        let _ = fs::remove_file(&destination);
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| format!("无法生成数据包的暂存名称：{error}"))?.as_nanos();
+    let copy = config.join(format!("backup-copy-{}-{nonce}.sqlite3", std::process::id()));
+    let temporary = destination.with_file_name(format!(".schedule-os-{}-{nonce}.tmp", std::process::id()));
+    let result = (|| {
+        consistent_database_copy(&source, &copy)?;
+        reference::prepare_export(config, &copy)?;
+        write_data_package(&copy, &temporary, ui_state_json, exported_at)?;
+        fs::rename(&temporary, destination).map_err(|error| format!("无法保存数据包：{error}"))
+    })();
+    let _ = fs::remove_file(&copy);
+    if let Err(error) = result {
+        let _ = fs::remove_file(&temporary);
         return Err(error);
     }
     Ok(())
@@ -493,9 +581,11 @@ fn stage_restore(app: AppHandle, source_path: String) -> Result<(), String> {
         return Err("所选备份文件不存在。".into());
     }
     let staged = app_data_file(&app, STAGED_RESTORE_FILE)?;
+    let _guard = master_lock::try_acquire(staged.parent().unwrap(), true)?;
     if staged.exists() {
         fs::remove_file(&staged).map_err(|error| format!("清理旧暂存文件失败：{error}"))?;
     }
+    remove_sqlite_sidecars(&staged)?;
     fs::copy(source, &staged).map_err(|error| format!("暂存备份失败：{error}"))?;
     match validate_restore_database(&staged) {
         Ok(_) => Ok(()),
@@ -514,9 +604,11 @@ fn stage_restore_package(app: AppHandle, source_path: String) -> Result<String, 
         return Err("所选数据包不存在。".into());
     }
     let staged = app_data_file(&app, STAGED_RESTORE_FILE)?;
+    let _guard = master_lock::try_acquire(staged.parent().unwrap(), true)?;
     if staged.exists() {
         fs::remove_file(&staged).map_err(|error| format!("清理旧暂存文件失败：{error}"))?;
     }
+    remove_sqlite_sidecars(&staged)?;
     match extract_data_package(&source, &staged)
         .and_then(|ui_state| validate_restore_database(&staged).map(|_| ui_state))
     {
@@ -531,32 +623,73 @@ fn stage_restore_package(app: AppHandle, source_path: String) -> Result<String, 
 #[tauri::command]
 fn discard_staged_restore(app: AppHandle) -> Result<(), String> {
     let staged = app_data_file(&app, STAGED_RESTORE_FILE)?;
+    let _guard = master_lock::try_acquire(staged.parent().unwrap(), true)?;
     if staged.exists() {
-        fs::remove_file(staged).map_err(|error| format!("清理暂存备份失败：{error}"))?;
+        fs::remove_file(&staged).map_err(|error| format!("清理暂存备份失败：{error}"))?;
     }
+    remove_sqlite_sidecars(&staged)?;
     Ok(())
 }
 
-#[tauri::command]
-fn apply_staged_restore(app: AppHandle) -> Result<(), String> {
-    let staged = app_data_file(&app, STAGED_RESTORE_FILE)?;
+fn prepare_restored_master(staged: &Path, current: &Path) -> Result<(), String> {
+    let version = validate_restore_database(staged)?;
+    if version < 11 { return Ok(()); }
+    ensure_database_writable(staged)?;
+    let mut db = Connection::open_with_flags(staged, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|error| format!("无法打开暂存主本：{error}"))?;
+    let _: String = db.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))
+        .map_err(|error| format!("无法整理暂存主本的日志：{error}"))?;
+    let restore_error = |error| format!("无法重新初始化恢复后的计划主本：{error}");
+    let exchange_directory = Connection::open_with_flags(current, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|current_db| current_db.query_row::<Option<String>, _, _>(
+            "SELECT exchange_directory FROM planning_state WHERE singleton=1", [], |row| row.get(0),
+        ))
+        .unwrap_or(None);
+    let tx = db.transaction().map_err(restore_error)?;
+    // Rotate even for a backup of this master; a restored revision can repeat.
+    tx.execute("UPDATE planning_state SET master_id=lower(hex(randomblob(16))),
+                last_exported_revision=-1, exchange_directory=?1 WHERE singleton=1",
+                [exchange_directory]).map_err(restore_error)?;
+    if version >= 15 {
+        tx.execute_batch("DELETE FROM dot_binding; DELETE FROM dot_reference_receipts;
+                          DELETE FROM app_settings WHERE key IN ('dot_workspace_read','dot_workspace_write');")
+            .map_err(restore_error)?;
+    }
+    tx.commit().map_err(restore_error)?;
+    Ok(())
+}
+
+#[cfg(test)]
+fn replace_from_staged(config: &Path) -> Result<(), String> {
+    let _guard = master_lock::try_acquire(config, true)?;
+    replace_locked(config)
+}
+
+fn replace_locked(config: &Path) -> Result<(), String> {
+    let staged = config.join(STAGED_RESTORE_FILE);
     if !staged.is_file() {
         return Err("没有通过校验的暂存备份。".into());
     }
-    let database = app_data_file(&app, DATABASE_FILE)?;
-    let safety_copy = app_data_file(&app, PRE_RESTORE_FILE)?;
+    let database = config.join(DATABASE_FILE);
+    prepare_restored_master(&staged, &database)?;
+    let safety_copy = config.join(PRE_RESTORE_FILE);
     if database.exists() {
         ensure_database_writable(&database)?;
-        fs::copy(&database, &safety_copy)
-            .map_err(|error| format!("创建恢复前安全副本失败：{error}"))?;
+        let pending_copy = config.join("personal-schedule-os.pre-restore.pending.sqlite3");
+        if pending_copy.exists() {
+            fs::remove_file(&pending_copy).map_err(|error| format!("无法清理旧的安全副本暂存：{error}"))?;
+        }
+        if consistent_database_copy(&database, &pending_copy).is_err() {
+            // A damaged master must still be replaceable by a valid backup.
+            fs::copy(&database, &pending_copy)
+                .map_err(|error| format!("创建恢复前安全副本失败：{error}"))?;
+        }
+        fs::rename(&pending_copy, &safety_copy)
+            .map_err(|error| format!("无法保存恢复前安全副本：{error}"))?;
     }
     remove_sqlite_sidecars(&database)?;
-    if database.exists() {
-        fs::remove_file(&database).map_err(|error| format!("移除旧数据库失败：{error}"))?;
-    }
     if let Err(error) = fs::rename(&staged, &database) {
-        rollback_database(&database, &safety_copy)?;
-        return Err(format!("原子替换数据库失败：{error}；已自动恢复原数据库。"));
+        return Err(format!("原子替换数据库失败：{error}"));
     }
     let verification = ensure_database_writable(&database)
         .and_then(|_| validate_restore_database(&database).map(|_| ()))
@@ -564,6 +697,114 @@ fn apply_staged_restore(app: AppHandle) -> Result<(), String> {
     if let Err(error) = verification {
         rollback_database(&database, &safety_copy)?;
         return Err(format!("{error}；已自动恢复原数据库。"));
+    }
+    Ok(())
+}
+
+fn sqlite_options(path: &Path) -> SqliteConnectOptions {
+    SqliteConnectOptions::new().filename(path).foreign_keys(true)
+}
+
+fn restore_migrator(version: u64) -> sqlx::migrate::Migrator {
+    use sqlx::migrate::{Migration as SqlMigration, Migrator};
+    Migrator {
+        migrations: migrations().into_iter()
+            .filter(|migration| migration.version as u64 <= version)
+            .map(|migration| SqlMigration::new(
+                migration.version, migration.description.into(), migration.kind.into(), migration.sql.into(), false,
+            ))
+            .collect::<Vec<_>>().into(),
+        ..Migrator::DEFAULT
+    }
+}
+
+async fn migrate_staged_database(staged: &Path) -> Result<(), String> {
+    ensure_database_writable(staged)?;
+    let mut connection = sqlite_options(staged).connect().await
+        .map_err(|error| format!("无法打开暂存备份：{error}"))?;
+    restore_migrator(PACKAGE_SCHEMA_VERSION).run_direct(&mut connection).await
+        .map_err(|error| format!("备份无法升级到当前版本：{error}"))?;
+    sqlx::Connection::close(connection).await
+        .map_err(|error| format!("无法关闭已升级的暂存备份：{error}"))?;
+    validate_restore_database(staged)?;
+    Ok(())
+}
+
+fn prepare_weekly_template(database: &Path, staged: &Path, source_version: u64) -> Result<(), String> {
+    use rusqlite::OptionalExtension;
+    let read = |db: &Connection| db.query_row(
+        "SELECT value FROM app_settings WHERE key = ?1", [WEEKLY_TEMPLATE_KEY], |row| row.get::<_, String>(0),
+    ).optional();
+    let staged_db = Connection::open_with_flags(staged, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|error| format!("无法打开暂存备份：{error}"))?;
+    let value = if source_version >= 16 {
+        Some(read(&staged_db).map_err(|error| format!("无法读取备份中的每周参考模板：{error}"))?
+            .unwrap_or_else(|| r#"{"legacy":null,"blocks":null}"#.into()))
+    } else {
+        // Legacy packages have no template. Keep the receiving app's stored template.
+        Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .ok().and_then(|current| read(&current).ok().flatten())
+    };
+    if let Some(value) = value {
+        let valid = value.len() <= MAX_PACKAGE_UI_BYTES as usize &&
+            serde_json::from_str::<serde_json::Value>(&value).is_ok_and(|record| {
+                ["legacy", "blocks"].iter().all(|key| record.get(key).is_some_and(|field| field.is_null() || field.is_string()))
+            });
+        if !valid {
+            return Err("每周参考模板格式无效或过大。".into());
+        }
+        staged_db.execute(
+            "INSERT INTO app_settings(key,value,updated_at) VALUES (?1,?2,datetime('now'))
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            rusqlite::params![WEEKLY_TEMPLATE_KEY, value],
+        ).map_err(|error| format!("无法恢复每周参考模板：{error}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn apply_staged_restore(app: AppHandle) -> Result<(), String> {
+    let database = app_data_file(&app, DATABASE_FILE)?;
+    let config = database.parent().unwrap();
+    restore_into_pool(config, &app.state::<DbInstances>()).await
+}
+
+async fn restore_into_pool(config: &Path, instances: &DbInstances) -> Result<(), String> {
+    let database = config.join(DATABASE_FILE);
+    let _guard = master_lock::try_acquire(config, true)?;
+    let staged = config.join(STAGED_RESTORE_FILE);
+    let source_version = validate_restore_database(&staged)?;
+    migrate_staged_database(&staged).await?;
+    reference::prepare_import(config, &staged, source_version)?;
+    prepare_weekly_template(&database, &staged, source_version)?;
+
+    // Keep SQL IPC behind the write lock until the replacement pool is ready.
+    let mut pools = instances.0.write().await;
+    if let Some(DbPool::Sqlite(pool)) = pools.remove(DATABASE_URL) {
+        pool.close().await;
+    }
+    let result = replace_locked(config);
+    let open = || SqlitePoolOptions::new().connect_with(sqlite_options(&database));
+    let pool = match open().await {
+        Ok(pool) => pool,
+        Err(error) if result.is_ok() => {
+            rollback_database(&database, &config.join(PRE_RESTORE_FILE))?;
+            let pool = open().await.map_err(|cause| format!("无法重新打开恢复前的数据库：{cause}"))?;
+            pools.insert(DATABASE_URL.into(), DbPool::Sqlite(pool));
+            return Err(format!("无法连接恢复后的数据库，已恢复原数据库：{error}"));
+        }
+        Err(error) => return Err(format!("{} 无法重新连接数据库：{error}", result.unwrap_err())),
+    };
+    pools.insert(DATABASE_URL.into(), DbPool::Sqlite(pool));
+    result
+}
+
+#[tauri::command]
+fn reload_restored_views(app: AppHandle) -> Result<(), String> {
+    for label in ["widget", "main"] {
+        if let Some(window) = app.get_webview_window(label) {
+            window.reload().map_err(|error| format!("无法刷新应用窗口：{error}"))?;
+        }
     }
     Ok(())
 }
@@ -632,9 +873,8 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    let migrations = vec![
+fn migrations() -> Vec<Migration> {
+    vec![
         Migration {
             version: 1,
             description: "create_initial_schema",
@@ -731,29 +971,69 @@ pub fn run() {
             sql: normalized_migration_sql(include_str!("../migrations/0014_agenda_duration.sql")),
             kind: MigrationKind::Up,
         },
-    ];
+        Migration {
+            version: 15,
+            description: "add_dot_pilot_binding_and_receipts",
+            sql: normalized_migration_sql(include_str!("../migrations/0015_dot_pilot.sql")),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 16,
+            description: "store_portable_reference_state",
+            sql: normalized_migration_sql(include_str!("../migrations/0016_portable_reference.sql")),
+            kind: MigrationKind::Up,
+        },
+    ]
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let context = tauri::generate_context!();
+    planning::dot::run_cli(&context.config().identifier);
+    let initial_calendar = std::sync::Mutex::new(
+        calendar_navigation(&std::env::args().collect::<Vec<_>>()).unwrap_or_else(|error| {
+            eprintln!("{error}");
+            std::process::exit(2)
+        })
+    );
 
     tauri::Builder::default()
         .manage(planning::PlanningBridge::default())
+        .on_page_load(move |webview, payload| {
+            if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
+                if let Ok(mut initial) = initial_calendar.lock() {
+                    if let Some(script) = initial.take() { let _ = webview.eval(script); }
+                }
+            }
+        })
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("pre-migration-backup")
                 .setup(|app, _api| {
+                    let database = app_data_file(app, DATABASE_FILE).map_err(io::Error::other)?;
+                    let guard = master_lock::startup(database.parent().unwrap()).map_err(io::Error::other)?;
                     backup_before_v3_migration(app)
                         .and_then(|_| backup_before_v9_migration(app))
                         .and_then(|_| backup_before_v10_migration(app))
                         .and_then(|_| backup_before_v13_migration(app))
                         .and_then(|_| backup_before_v14_migration(app))
                         .and_then(|_| planning::backup_before_migration(app))
-                        .map_err(|error| std::io::Error::other(error).into())
+                        .and_then(|_| backup_before_schema_migration(app, 15))
+                        .and_then(|_| backup_before_schema_migration(app, 16))
+                        .map_err(io::Error::other)?;
+                    app.manage(StartupLock(std::sync::Mutex::new(Some(guard))));
+                    Ok(())
                 })
                 .build(),
         )
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let (Ok(Some(script)), Some(window)) = (calendar_navigation(&args), app.get_webview_window("main")) {
+                let _ = window.eval(script);
+            }
             let _ = show_window(app, "main");
         }))
         .plugin(
             tauri_plugin_sql::Builder::default()
-                .add_migrations(DATABASE_URL, migrations)
+                .add_migrations(DATABASE_URL, migrations())
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
@@ -764,6 +1044,7 @@ pub fn run() {
         ))
         .invoke_handler(tauri::generate_handler![
             planning::handle_plan_request,
+            planning::dot::handle_dot_settings,
             reference::handle_reference_request,
             set_interface_locale,
             show_main_window,
@@ -773,9 +1054,12 @@ pub fn run() {
             stage_restore,
             stage_restore_package,
             discard_staged_restore,
-            apply_staged_restore
+            apply_staged_restore,
+            reload_restored_views
         ])
         .setup(|app| {
+            // SQL preload has finished applying all migrations.
+            app.state::<StartupLock>().0.lock().map_err(|_| io::Error::other("无法释放主本迁移锁。"))?.take();
             setup_tray(app)?;
             let autostart = std::env::args().any(|argument| argument == "--autostart");
             if autostart {
@@ -801,9 +1085,14 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Personal Schedule OS failed to start");
 }
+
+struct StartupLock(std::sync::Mutex<Option<File>>);
+
+#[cfg(test)]
+mod backup_tests;
 
 #[cfg(test)]
 mod tests {

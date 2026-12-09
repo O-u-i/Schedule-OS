@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { relaunch } from "@tauri-apps/plugin-process";
-import { closeDatabase, getDatabase } from "../database/client";
+import { loadWeeklyTemplateRecord } from "../database/weeklyTemplateStorage";
 import { AppError } from "../../shared/errors";
 
 export interface BackupDialogLabels {
@@ -36,6 +35,11 @@ const UI_STATE_STORAGE_KEYS = [
   "schedule-collapsed-folder-ids",
   "worktree-collapsed-folder-ids"
 ] as const;
+const REFERENCE_MARKS_KEY = /^scheduleos\.reference-marks\.v1\.[a-f0-9]{64}$/;
+
+function storedReferenceMarkKeys(): string[] {
+  return Object.keys(localStorage).filter(key => REFERENCE_MARKS_KEY.test(key));
+}
 
 function exportUiState(): string {
   const state = Object.fromEntries(
@@ -53,16 +57,31 @@ function exportUiState(): string {
       }
     })
   );
-  return JSON.stringify(state);
+  const referenceMarks = Object.fromEntries(storedReferenceMarkKeys().flatMap(key => {
+    try {
+      const mark: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
+      return mark && typeof mark === "object" && !Array.isArray(mark) ? [[key, mark]] : [];
+    } catch { return []; }
+  }));
+  return JSON.stringify({ ...state, referenceMarks });
 }
 
 function restoreUiState(value: string): void {
   const parsed: unknown = JSON.parse(value);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+  const state = parsed as Record<string, unknown>;
   for (const key of UI_STATE_STORAGE_KEYS) {
-    const candidate = (parsed as Record<string, unknown>)[key];
+    const candidate = state[key];
     if (Array.isArray(candidate) && candidate.every((item) => typeof item === "string")) {
       localStorage.setItem(key, JSON.stringify(candidate));
+    }
+  }
+  if (state.referenceMarks && typeof state.referenceMarks === "object" && !Array.isArray(state.referenceMarks)) {
+    for (const key of storedReferenceMarkKeys()) localStorage.removeItem(key);
+    for (const [key, marks] of Object.entries(state.referenceMarks)) {
+      if (REFERENCE_MARKS_KEY.test(key) && marks && typeof marks === "object" && !Array.isArray(marks)) {
+        localStorage.setItem(key, JSON.stringify(marks));
+      }
     }
   }
 }
@@ -87,9 +106,7 @@ export const backupService = {
     if (!destination) return false;
 
     try {
-      const db = await getDatabase();
-      await db.execute("PRAGMA wal_checkpoint(TRUNCATE)");
-      await closeDatabase();
+      await loadWeeklyTemplateRecord();
       await invoke("export_data_package", {
         destinationPath: destination,
         uiStateJson: exportUiState(),
@@ -98,8 +115,6 @@ export const backupService = {
       return true;
     } catch (error) {
       throw new AppError("导出数据包失败，请确认目标位置可写。", error);
-    } finally {
-      await getDatabase();
     }
   },
 
@@ -119,6 +134,7 @@ export const backupService = {
   async validateAndRestore(sourcePath: string): Promise<void> {
     let uiStateJson = "{}";
     let stage = "读取并校验数据包";
+    let staged = false;
     let replaced = false;
     try {
       if (sourcePath.toLowerCase().endsWith(".zip")) {
@@ -126,29 +142,22 @@ export const backupService = {
       } else {
         await invoke("stage_restore", { sourcePath });
       }
-      stage = "关闭当前数据库";
-      const currentDatabase = await getDatabase();
-        // A database restored on another computer may already be read-only or
-        // have unusable WAL state. A failed checkpoint must not prevent the
-        // user from replacing it with the selected backup.
-        await currentDatabase.execute("PRAGMA wal_checkpoint(TRUNCATE)").catch(() => undefined);
-        await closeDatabase();
-      stage = "替换并验证数据库";
+      staged = true;
+      stage = "迁移并恢复数据库";
       await invoke("apply_staged_restore");
       replaced = true;
       stage = "恢复界面状态";
       restoreUiState(uiStateJson);
-      stage = "重新启动应用";
-      await relaunch();
+      stage = "刷新应用窗口";
+      await invoke("reload_restored_views");
     } catch (error) {
-      if (!replaced) await invoke("discard_staged_restore").catch(() => undefined);
-      await getDatabase().catch(() => undefined);
+      if (staged && !replaced) await invoke("discard_staged_restore").catch(() => undefined);
       if (error instanceof AppError) throw error;
       const detail = restoreErrorDetail(error);
       throw new AppError(
         replaced
-          ? `数据库已经恢复，但${stage}失败：${detail}。请完全退出应用后重新打开。`
-          : `恢复失败（${stage}）：${detail}。当前数据库未被替换。`,
+          ? `数据库已经恢复，但${stage}失败：${detail}。请重新加载应用。`
+          : `恢复失败（${stage}）。${detail}`,
         error
       );
     }

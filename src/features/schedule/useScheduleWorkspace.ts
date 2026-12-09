@@ -36,6 +36,16 @@ export function useScheduleWorkspace() {
   const alive = useRef(true);
   const [result, setResult] = useState<{ key: string; schedules: ProjectSchedule[]; loading: boolean; error: string }>({ key: "", schedules: [], loading: true, error: "" });
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => {
+    const openRequestedDate = () => {
+      if (!window.location.hash.startsWith("#/calendar?")) return;
+      const { date } = agendaLocation("");
+      if (date) setNavigation(previous => previous.selectedDate === date &&
+        toLocalDateKey(previous.anchor).slice(0, 7) === date.slice(0, 7) ? previous : { anchor: parseLocalDate(date), selectedDate: date });
+    };
+    window.addEventListener("hashchange", openRequestedDate);
+    return () => window.removeEventListener("hashchange", openRequestedDate);
+  }, []);
 
   const reload = useCallback(async () => {
     if (!alive.current || activeRange.current !== rangeKey) return;

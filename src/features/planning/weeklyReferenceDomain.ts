@@ -1,7 +1,7 @@
 import { addDays, parseLocalDate, toLocalDateKey, weekRange } from "../../shared/dates";
 import type { FixedConstraint } from "./types";
 
-export interface ReferenceTemplate {
+export interface LegacyReferenceTemplate {
   wake: number; bedtime: number; lunch: number; dinner: number; walk: number;
   sleepMinutes: number; sleepLatencyMinutes: number; preparationMinutes: number;
   weekdayWake: Partial<Record<number, number>>;
@@ -12,7 +12,7 @@ export interface ReferenceTemplate {
   englishStart: number; quizDay: number; quizStart: number; quizMinutes: number;
   pendingReference: string; weeklyReference: string; weeklyReferenceWeek: string;
 }
-export const DEFAULT_REFERENCE_TEMPLATE: ReferenceTemplate = {
+export const DEFAULT_LEGACY_REFERENCE_TEMPLATE: LegacyReferenceTemplate = {
   wake: 450, bedtime: 1350, lunch: 750, dinner: 1080, walk: 990,
   sleepMinutes: 540, sleepLatencyMinutes: 30, preparationMinutes: 60, weekdayWake: {}, weekdayMeals: {},
   runningDays: [6], fitnessDays: [3], ballDays: [], periodOverrides: {},
@@ -20,37 +20,67 @@ export const DEFAULT_REFERENCE_TEMPLATE: ReferenceTemplate = {
   englishStart: 1140, quizDay: 7, quizStart: 900, quizMinutes: 30,
   pendingReference: "", weeklyReference: "", weeklyReferenceWeek: ""
 };
-export interface ReferencePeriod { id: string; title: string; start: number; end: number; kind: "fixed" | "suggestion" | "sleep" | "exercise" | "agenda"; lane: number; lanes: number; endUnknown?: boolean }
-export interface ReferenceDay { date: string; periods: ReferencePeriod[]; earlyStart: boolean; overlaps: boolean; unavailable: string[]; sleepMinutes: number; sleepLatencyMinutes: number; sleepStart: number }
+export interface ReferenceBlock {
+  id: string;
+  title: string;
+  days: number[];
+  start: number;
+  end: number;
+  parked: boolean;
+}
+export interface ReferencePeriod { id: string; title: string; start: number; end: number; kind: "fixed" | "suggestion" | "sleep" | "exercise" | "agenda" | "template"; lane: number; lanes: number; endUnknown?: boolean }
+interface ReferenceDay { date: string; periods: ReferencePeriod[]; overlaps: boolean }
+interface LegacyReferenceDay extends ReferenceDay { earlyStart: boolean; unavailable: string[]; sleepMinutes: number; sleepLatencyMinutes: number; sleepStart: number }
+type ReferenceAppointment = ReferencePeriod & { date: string };
 export const referenceClock = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
-export const REFERENCE_DAY_START = 7 * 60;
-export const REFERENCE_ROW_HEIGHT = 24;
+const LEGACY_DAY_START = 7 * 60;
 
-export function referenceDropTime(date: string, offsetPixels: number): { date: string; startMinute: number } {
-  if (!Number.isFinite(offsetPixels) || offsetPixels < 0) throw new Error("请选择有效的半小时时段。");
-  const row = Math.min(47, Math.round(offsetPixels / REFERENCE_ROW_HEIGHT));
-  const absoluteMinute = REFERENCE_DAY_START + row * 30;
-  const dayOffset = Math.floor(absoluteMinute / 1440);
-  return { date: toLocalDateKey(addDays(parseLocalDate(date), dayOffset)), startMinute: absoluteMinute % 1440 };
+export function isReferenceBlock(value: unknown): value is ReferenceBlock {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { id, title, days, start, end, parked } = value as ReferenceBlock;
+  return typeof id === "string" && id.trim().length > 0 &&
+    typeof title === "string" && title.trim().length > 0 && title.length <= 500 &&
+    Array.isArray(days) && new Set(days).size === days.length &&
+    days.every(day => Number.isInteger(day) && day >= 1 && day <= 7) &&
+    typeof parked === "boolean" && (parked || days.length > 0) &&
+    Number.isInteger(start) && Number.isInteger(end) && start >= 0 && end <= 1440 && end > start;
 }
 
-export function referencePeriodTop(startMinute: number): number {
-  const visualMinute = startMinute < REFERENCE_DAY_START ? startMinute + 1440 : startMinute;
-  return (visualMinute - REFERENCE_DAY_START) * (REFERENCE_ROW_HEIGHT / 30);
+export function buildReferenceWeek(constraints: FixedConstraint[], anchor: string, blocks: ReferenceBlock[] = [], appointments: ReferenceAppointment[] = []): ReferenceDay[] {
+  return weekRange(parseLocalDate(anchor)).days.map((date, index) => {
+    const periods: ReferencePeriod[] = blocks
+      .filter(block => !block.parked && block.days.includes(index + 1))
+      .map(({ id, title, start, end }) => ({ id, title, start, end, kind: "template", lane: 0, lanes: 1 }));
+    return { date, ...layoutReferencePeriods([...fixedForDate(constraints, date), ...periods, ...appointments.filter(item => item.date === date)]) };
+  });
+}
+
+export function copyLegacyReferenceBlocks(days: LegacyReferenceDay[]): ReferenceBlock[] {
+  const blocks = new Map<string, ReferenceBlock>();
+  days.forEach((day, index) => {
+    for (const period of day.periods) {
+      if (period.kind === "fixed" || period.kind === "agenda") continue;
+      const id = `${period.id}:${period.start}:${period.end}`;
+      const block = blocks.get(id);
+      if (block) block.days.push(index + 1);
+      else blocks.set(id, { id, title: period.title, days: [index + 1], start: period.start, end: period.end, parked: false });
+    }
+  });
+  return [...blocks.values()];
 }
 
 function fixedForDate(constraints: FixedConstraint[], date: string): ReferencePeriod[] {
   const weekday = parseLocalDate(date).getDay() || 7;
   return constraints.filter(item => item.status === "active" && item.day_of_week === weekday && (!item.start_date || item.start_date <= date) && (!item.end_date || item.end_date >= date) && Number.isInteger(item.start_minute) && Number.isInteger(item.end_minute) && item.start_minute >= 0 && item.end_minute <= 1440 && item.end_minute > item.start_minute).map(item => ({ id: item.id, title: item.title, start: item.start_minute, end: item.end_minute, kind: "fixed", lane: 0, lanes: 1 }));
 }
-function wakeForDay(constraints: FixedConstraint[], date: string, template: ReferenceTemplate): number {
+function wakeForDay(constraints: FixedConstraint[], date: string, template: LegacyReferenceTemplate): number {
   const fixed = fixedForDate(constraints, date);
   const first = fixed.length ? Math.min(...fixed.map(item => item.start)) : undefined;
   const weekday = parseLocalDate(date).getDay() || 7;
   const preferred = template.weekdayWake[weekday] ?? template.wake;
   return Math.max(0, Math.min(preferred, first === undefined ? preferred : first - template.preparationMinutes));
 }
-function mealForDay(date: string, meal: "lunch" | "dinner", template: ReferenceTemplate): number {
+function mealForDay(date: string, meal: "lunch" | "dinner", template: LegacyReferenceTemplate): number {
   const weekday = parseLocalDate(date).getDay() || 7;
   return template.weekdayMeals[weekday]?.[meal] ?? template[meal];
 }
@@ -80,7 +110,7 @@ export function layoutReferencePeriods(periods: ReferencePeriod[]) {
   return { periods: positioned, overlaps };
 }
 
-export function buildReferenceWeek(constraints: FixedConstraint[], anchor: string, template: ReferenceTemplate = DEFAULT_REFERENCE_TEMPLATE, appointments: (ReferencePeriod & { date: string })[] = []): ReferenceDay[] {
+export function buildLegacyReferenceWeek(constraints: FixedConstraint[], anchor: string, template: LegacyReferenceTemplate = DEFAULT_LEGACY_REFERENCE_TEMPLATE, appointments: ReferenceAppointment[] = []): LegacyReferenceDay[] {
   return weekRange(parseLocalDate(anchor)).days.map(date => {
     const periods = fixedForDate(constraints, date);
     const wake = wakeForDay(constraints, date, template);
@@ -99,15 +129,11 @@ export function buildReferenceWeek(constraints: FixedConstraint[], anchor: strin
       const preparationStart = Math.max(wake + 15, firstFixedStart - template.preparationMinutes);
       if (preparationStart < firstFixedStart) periods.push({ id: "early-preparation", title: "课前准备", start: preparationStart, end: firstFixedStart, kind: "suggestion", lane: 0, lanes: 1 });
     }
-    if (wake > REFERENCE_DAY_START) {
-      protect("sleep-after-7", "睡眠（9小时）", Math.max(REFERENCE_DAY_START, currentSleepStart), wake);
-      protect("winddown-morning", "入睡缓冲", Math.max(REFERENCE_DAY_START, currentSleepStart - template.sleepLatencyMinutes), Math.max(REFERENCE_DAY_START, currentSleepStart));
-    }
-    if (bedtime <= 1440) {
-      protect("winddown", "入睡缓冲", onset, bedtime);
-      protect("rest", "睡眠（跨午夜）", bedtime, 1440);
-      protect("sleep-morning", "睡眠（跨午夜）", 0, Math.min(nextWake, REFERENCE_DAY_START));
-    }
+    protect("sleep-morning", "睡眠（跨午夜）", currentSleepStart, Math.min(wake, LEGACY_DAY_START));
+    protect("sleep-after-7", "睡眠（9小时）", Math.max(LEGACY_DAY_START, currentSleepStart), wake);
+    protect("winddown-morning", "入睡缓冲", currentSleepStart - template.sleepLatencyMinutes, currentSleepStart);
+    protect("winddown", "入睡缓冲", onset, bedtime);
+    protect("rest", "睡眠（跨午夜）", bedtime, 1440);
     const overrideKey = (id: string) => `${date}:${id}`;
     const hasOverride = (id: string) => Object.hasOwn(template.periodOverrides, overrideKey(id));
     const isSuppressed = (id: string) => template.periodOverrides[overrideKey(id)] === -1;

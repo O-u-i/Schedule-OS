@@ -11,6 +11,7 @@ async function request<T>(action: string, input: Record<string, unknown> = {}): 
 
 export const planService = {
   read: () => request<PlanSnapshot>("read_workspace"),
+  version: () => request<Pick<PlanSnapshot, "master_id" | "revision">>("workspace_version"),
   listPackages: () => request<PackageCatalog>("list_packages"),
   previewFile: (name: string) => request<PackagePreview>("preview_package", { name }),
   previewManual: (snapshot: PlanSnapshot, summary: string, operations: PlanOperation[]) => {

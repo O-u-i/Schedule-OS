@@ -20,6 +20,7 @@ runs/
 private/
 personal/
 artifacts/
+/installers/
 backups/
 *.sqlite*
 *.db

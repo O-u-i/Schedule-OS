@@ -34,12 +34,20 @@ export function FolderWorkTreePage() {
   const [saveState, setSaveState] = useState<"saved" | "saving" | "failed">("saved");
   const [error, setError] = useState("");
   const [refreshFailed, setRefreshFailed] = useState(false);
-  const scope = useRef({ folderId, pending: 0 });
-  if (scope.current.folderId !== folderId) scope.current = { folderId, pending: 0 };
+  const scope = useRef({ folderId, pending: 0, overviewRequested: false });
+  if (scope.current.folderId !== folderId) scope.current = { folderId, pending: 0, overviewRequested: false };
+  const currentScope = scope.current;
   const alive = useRef(true);
   const operationId = useRef(0);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
+  const canAutoNavigate = () => alive.current && scope.current === currentScope && !currentScope.overviewRequested;
+  const showOverview = () => {
+    // A pending operation can finish before the lazy overview route mounts.
+    currentScope.overviewRequested = true;
+    void navigate("/work-trees");
+  };
 
   useEffect(() => {
     if (scope.current.pending > 0) return;
@@ -122,10 +130,9 @@ export function FolderWorkTreePage() {
     if (!folder) return;
     if (folder.settings.locked || (id === folderId && locked)) { setRefreshFailed(false); setError("请先解锁文件夹布局，再删除文件夹。"); return; }
     if (!window.confirm(t("删除文件夹“{name}”？项目会移到未归类，项目和安排不会删除。", { name: folder.name }))) return;
-    const requestScope = scope.current;
     void run(async () => {
       await folderService.delete(id);
-      if (scope.current === requestScope && id === folderId) navigate("/work-trees", { replace: true });
+      if (id === folderId && canAutoNavigate()) void navigate("/work-trees", { replace: true });
       await foldersState.reload();
     }, false);
   };
@@ -143,7 +150,7 @@ export function FolderWorkTreePage() {
         onSelect={(id) => navigate(`/work-trees/${id}`)} onSelectFolder={(id) => navigate(`/work-trees/folders/${id}`)}
         onCreate={() => setCreatingProject(true)} onCreateFolder={() => setCreatingFolder(true)}
         onEditFolder={setEditingFolderId} onDeleteFolder={deleteFolder} onMoveProject={moveProject}
-        onShowOverview={() => navigate("/work-trees")}
+        onShowOverview={showOverview}
       />}
       <section className="worktree-main">
         <header className="worktree-header">
@@ -152,7 +159,7 @@ export function FolderWorkTreePage() {
           {graph && <div className="worktree-header__progress"><span>{t("{count} 个项目 · 等权平均", { count: graph.folder.memberCount })}</span><ProgressBar value={graph.folder.totalProgress} compact animated={false} /><small role="status">{t(saveState === "saved" ? "已保存" : saveState === "saving" ? "正在保存…" : "保存失败")}</small></div>}
           <div className="worktree-header__actions">
             {graph && <><button className="button button--ghost" title={t("编辑文件夹")} onClick={() => setEditingFolderId(graph.folder.id)}><WorkspaceIcon name="edit" /><span>{t("编辑文件夹")}</span></button><button className="workspace-icon-button" aria-label={t("文件夹详情")} aria-expanded={inspectorOpen} onClick={() => { setSelectedProjectId(null); setSelectedEdgeId(null); setInspectorOpen(true); }}><WorkspaceIcon name="info" /></button></>}
-            <button className="button button--ghost" title={t("项目总览")} onClick={() => navigate("/work-trees")}><WorkspaceIcon name="grid" /><span>{t("项目总览")}</span></button>
+            <button className="button button--ghost" title={t("项目总览")} onClick={showOverview}><WorkspaceIcon name="grid" /><span>{t("项目总览")}</span></button>
           </div>
         </header>
         {displayedError && <div className="state-card state-card--error workspace-error" role="alert"><span>{displayedError}</span><button className="button button--soft" onClick={retry}>{t("重新读取")}</button></div>}
@@ -192,7 +199,7 @@ export function FolderWorkTreePage() {
               return run(() => folderService.saveSettings(graph.folder.id, settings));
             }}
           /></ReactFlowProvider>
-        </div> : <div className="worktree-loading">{loading ? t("正在加载文件夹画布…") : missing ? <><h2>{t("文件夹不存在或已被删除。")}</h2><p>{t("项目和安排不会因此删除，请从项目总览重新选择。")}</p><button className="button button--soft" onClick={() => navigate("/work-trees")}>{t("返回项目总览")}</button></> : null}</div>}
+        </div> : <div className="worktree-loading">{loading ? t("正在加载文件夹画布…") : missing ? <><h2>{t("文件夹不存在或已被删除。")}</h2><p>{t("项目和安排不会因此删除，请从项目总览重新选择。")}</p><button className="button button--soft" onClick={showOverview}>{t("返回项目总览")}</button></> : null}</div>}
       </section>
       {inspectorOpen && graph && <aside className="node-panel workspace-inspector" aria-label={t("文件夹详情")}>
         <button className="workspace-icon-button workspace-inspector__close" aria-label={t("关闭详情")} onClick={() => setInspectorOpen(false)}><WorkspaceIcon name="close" /></button>
@@ -201,7 +208,10 @@ export function FolderWorkTreePage() {
             : <><span className="eyebrow">{t("文件夹设置")}</span><h2>{graph.folder.name}</h2><p>{graph.folder.description || t("文件夹只组织项目画布，不会改变日历与安排。")}</p><h3>{t("项目顺序")}</h3><ol className="folder-order-list">{graph.orderedProjectIds.map((id) => <li key={id}><button onClick={() => navigate(`/work-trees/${id}`)}>{graph.nodes.find((node) => node.projectId === id)?.name ?? t("项目不可用")}</button></li>)}</ol></>}
       </aside>}
       {creatingProject && <ProjectForm onClose={() => setCreatingProject(false)} onSaved={projectsState.reload} />}
-      {creatingFolder && <FolderForm onClose={() => setCreatingFolder(false)} onSaved={async (id) => { await foldersState.reload(); navigate(`/work-trees/folders/${id}`); }} />}
+      {creatingFolder && <FolderForm onClose={() => setCreatingFolder(false)} onSaved={async (id) => {
+        await foldersState.reload();
+        if (canAutoNavigate()) void navigate(`/work-trees/folders/${id}`);
+      }} />}
       {editingFolder && <FolderForm folder={editingFolder} onClose={() => setEditingFolderId(null)} onSaved={async () => { await foldersState.reload(); }} />}
     </div>
   );

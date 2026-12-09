@@ -8,13 +8,14 @@
 .glide-select[data-open="true"] .glide-select__chevron { transform:rotate(180deg); }
 .glide-select__menu { position:absolute; z-index:31; top:calc(100% + 6px); left:0; width:max(100%,126px); max-height:min(280px,calc(100vh - 16px)); padding:4px; overflow:auto; border:1px solid var(--plan-line,var(--workspace-line,var(--calendar-line,#cbd2cc))); border-radius:7px; color:var(--plan-ink,var(--workspace-ink,var(--calendar-ink,#26322c))); background:var(--plan-panel,var(--workspace-panel,var(--calendar-panel,#fff))); box-shadow:0 12px 30px #17251f24; transform-origin:top left; animation:glide-select-in .18s cubic-bezier(.23,1,.32,1) both; touch-action:pan-y; }
 .glide-select__menu[data-side="top"] { top:auto; bottom:calc(100% + 6px); transform-origin:bottom left; }
-.glide-select__pill { position:absolute; z-index:0; top:4px; left:4px; right:4px; height:30px; border-radius:4px; background:var(--plan-soft,var(--workspace-soft,var(--calendar-soft,#edf3ef))); pointer-events:none; transition:transform .22s cubic-bezier(.23,1,.32,1),opacity .12s ease; }
 .glide-select__option { position:relative; z-index:1; display:flex; align-items:center; justify-content:space-between; gap:7px; width:100%; min-height:30px; padding:5px 8px; border:0; border-radius:4px; color:var(--plan-muted,var(--workspace-muted,var(--calendar-muted,#68766d))); background:transparent; font:inherit; text-align:left; font-size:12px; line-height:20px; cursor:pointer; }
+.glide-select__name { min-width:0; overflow-wrap:anywhere; }
 .glide-select__option:hover,.glide-select__option.is-active,.glide-select__option.is-selected { color:var(--plan-ink,var(--workspace-ink,var(--calendar-ink,#26322c))); }
+.glide-select__option:not(:disabled):is(:hover,.is-active) { background:var(--plan-soft,var(--workspace-soft,var(--calendar-soft,#edf3ef))); }
 .glide-select__option.is-disabled { opacity:.48; cursor:not-allowed; }
 .glide-select__check { min-width:13px; color:var(--plan-blue,var(--workspace-accent,var(--calendar-accent,#3975a4))); font-weight:700; text-align:center; }
 .glide-select__native { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); clip-path:inset(50%); white-space:nowrap; border:0; }
 @keyframes glide-select-in { from { opacity:0; transform:translateY(-4px) scale(.98); } to { opacity:1; transform:none; } }
 .glide-select__menu[data-side="top"] { animation-name:glide-select-in-top; }
 @keyframes glide-select-in-top { from { opacity:0; transform:translateY(4px) scale(.98); } to { opacity:1; transform:none; } }
-@media (prefers-reduced-motion:reduce) { .glide-select__menu,.glide-select__chevron,.glide-select__pill { animation:none; transition:none; } }
+@media (prefers-reduced-motion:reduce) { .glide-select__menu,.glide-select__chevron { animation:none; transition:none; } }

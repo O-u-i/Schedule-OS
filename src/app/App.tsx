@@ -31,6 +31,7 @@ export function App() {
             <Route path="plan" element={<ReferencePage view="outline" />} />
             <Route path="plan/:themeId" element={<ReferencePage view="outline" />} />
             <Route path="timeline" element={<ReferencePage view="timeline" />} />
+            <Route path="master-timeline" element={<PlanningPage view="timeline" liveMaster />} />
             <Route path="weekly" element={<PlanningPage view="weekly" />} />
             <Route path="calendar" element={<SchedulePage />} />
             <Route path="work-trees" element={<Suspense fallback={<EditorLoading />}><WorkTreePage /></Suspense>} />

@@ -4,7 +4,7 @@ import { toErrorMessage } from "../../shared/errors";
 import { planService } from "./planService";
 import type { PackageCatalog, PlanSnapshot } from "./types";
 
-export function usePlanWorkspace({ loadExchange = false }: { loadExchange?: boolean } = {}) {
+export function usePlanWorkspace({ loadExchange = false, pollLive = false }: { loadExchange?: boolean; pollLive?: boolean } = {}) {
   const [snapshot, setSnapshot] = useState<PlanSnapshot | null>(null);
   const [catalog, setCatalog] = useState<PackageCatalog | null>(null);
   const [loading, setLoading] = useState(true);
@@ -76,5 +76,30 @@ export function usePlanWorkspace({ loadExchange = false }: { loadExchange?: bool
     }).catch(() => undefined);
     return () => { mounted.current = false; window.removeEventListener("focus", onFocus); unsubscribe?.(); };
   }, [reload]);
+  useEffect(() => {
+    if (!pollLive) return;
+    let active = true;
+    let checking = false;
+    const check = async () => {
+      if (checking || inFlight.current || document.visibilityState !== "visible") return;
+      checking = true;
+      try {
+        const latest = await planService.version();
+        const current = loadedSnapshot.current;
+        if (active && document.visibilityState === "visible" && (!current || current.master_id !== latest.master_id || current.revision !== latest.revision)) {
+          await reload();
+        }
+      } catch { /* Keep visible data and drafts during transient maintenance. */ }
+      finally { checking = false; }
+    };
+    const interval = window.setInterval(() => void check(), 5000);
+    const onVisibility = () => void check();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [pollLive, reload]);
   return { snapshot, catalog, loading, error, reload, readForPreview };
 }

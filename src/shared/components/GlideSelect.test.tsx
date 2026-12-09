@@ -66,8 +66,12 @@ describe("GlideSelect", () => {
     const native = document.querySelector<HTMLSelectElement>('select[name="project_id"]')!;
     expect(native).toBeRequired();
     expect(new FormData(native.form!).get("project_id")).toBe("");
-    await user.click(screen.getByRole("combobox", { name: "项目" }));
+    const trigger = screen.getByRole("combobox", { name: "项目" });
+    expect(trigger).toHaveTextContent("选择项目");
+    expect(trigger).not.toHaveTextContent("项目一");
+    await user.click(trigger);
     expect(screen.getByRole("option", { name: "选择项目" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("option", { name: "选择项目" })).toHaveAttribute("aria-selected", "false");
     await user.click(screen.getByRole("option", { name: "项目一" }));
     expect(new FormData(native.form!).get("project_id")).toBe("p-1");
   });

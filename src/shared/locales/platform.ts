@@ -1,5 +1,9 @@
 // Only app-owned diagnostics: paths, filenames and unknown details stay verbatim.
 export const platformEnglish: Record<string, string> = {
+  "迁移并恢复数据库": "migrating and restoring the database",
+  "刷新应用窗口": "reloading the app windows",
+  "恢复失败（{stage}）。{detail}": "Restore failed while {stage}. {detail}",
+  "数据库已经恢复，但{stage}失败：{detail}。请重新加载应用。": "The database was restored. An error occurred while {stage}. {detail} Reload the app.",
   "行动元数据类型无效；已保留原数据。": "The action metadata has an invalid type. The original data was preserved.",
   "{id}：改变固定开始时间。": "{id}: Changes a fixed start time.",
   "固定开始时间必须为空或 0–1439 的整数分钟。": "A fixed start time must be null or an integer minute from 0 to 1439.",

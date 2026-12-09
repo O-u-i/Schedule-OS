@@ -1,8 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RoutineAgendaPanel } from "./RoutineAgendaPanel";
 import { agendaService, type RoutineEvent } from "./agendaService";
+import { planService } from "../planning/planService";
 
 vi.mock("./agendaService", () => ({ agendaService: {
   listPending: vi.fn(), listRange: vi.fn(), getCheckin: vi.fn(),
@@ -10,6 +11,7 @@ vi.mock("./agendaService", () => ({ agendaService: {
   updateScheduled: vi.fn(), cancel: vi.fn(), checkIn: vi.fn()
 } }));
 vi.mock("../../shared/dates", async importOriginal => ({ ...await importOriginal<typeof import("../../shared/dates")>(), todayKey: () => "2026-01-21" }));
+vi.mock("../planning/planService", () => ({ planService: { version: vi.fn() } }));
 
 const scheduled: RoutineEvent = { id: "one-off", title: "One-time meeting", scheduledDate: "2026-01-22", startMinute: 1200, endMinute: null, status: "scheduled", updatedAt: "v1" };
 const props = { startDate: "2026-01-19", endDate: "2026-01-25", selectedDate: "2026-01-21" };
@@ -75,6 +77,28 @@ describe("one-time agenda UI", () => {
     await waitFor(() => expect(onEventsChange).toHaveBeenCalledWith([scheduled]));
     expect(screen.queryByRole("region", { name: "对应日期的临时日程" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /在日历中查看/ })).not.toBeInTheDocument();
+  });
+
+  it("updates the calendar's agenda on external saves without clearing a draft", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    vi.mocked(planService.version).mockResolvedValue({ master_id: "synthetic", revision: 1 });
+    const onEventsChange = vi.fn();
+    const mounted = render(<RoutineAgendaPanel {...props} showScheduledEvents={false} onEventsChange={onEventsChange} />);
+    try {
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      fireEvent.change(screen.getByLabelText("新建临时事项"), { target: { value: "Unsaved draft" } });
+      const external = { ...scheduled, id: "from-dot", title: "External one-time agenda" };
+      vi.mocked(agendaService.listRange).mockResolvedValue([scheduled, external]);
+      vi.mocked(planService.version).mockResolvedValue({ master_id: "synthetic", revision: 2 });
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(onEventsChange).toHaveBeenLastCalledWith([scheduled, external]);
+      expect(screen.getByLabelText("新建临时事项")).toHaveValue("Unsaved draft");
+    } finally {
+      mounted.unmount();
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("does not encourage duplicate creation when a post-save refresh fails", async () => {

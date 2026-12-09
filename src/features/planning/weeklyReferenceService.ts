@@ -1,9 +1,9 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { loadWeeklyTemplateRecord, readLegacyTemplateStorage, saveLocalTemplateBlocks, updateWeeklyTemplateRecord } from "../../infrastructure/database/weeklyTemplateStorage";
 import { parseLocalDate } from "../../shared/dates";
-import { buildReferenceWeek, DEFAULT_REFERENCE_TEMPLATE, type ReferenceTemplate } from "./weeklyReferenceDomain";
-import type { FixedConstraint } from "./types";
+import { DEFAULT_LEGACY_REFERENCE_TEMPLATE, isReferenceBlock, type LegacyReferenceTemplate, type ReferenceBlock } from "./weeklyReferenceDomain";
 
-const KEY = "scheduleos.weekly-reference.v1";
-function valid(value: unknown): value is ReferenceTemplate {
+function validLegacy(value: unknown): value is LegacyReferenceTemplate {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const fields = value as Record<string, unknown>;
   const times = ["wake", "bedtime", "lunch", "dinner", "walk", "exerciseStart", "englishStart", "quizStart"];
@@ -34,34 +34,62 @@ function valid(value: unknown): value is ReferenceTemplate {
       return Object.keys(meals).every(key => key === "lunch" || key === "dinner") && Object.values(meals).every(item => Number.isInteger(item) && (item as number) >= 0 && (item as number) < 1440);
     });
 }
-// Local reference template only; it never changes a plan, appointment, or actual.
+function validBlocks(value: unknown): value is ReferenceBlock[] {
+  return Array.isArray(value) && value.every(isReferenceBlock) && new Set(value.map(block => block.id)).size === value.length;
+}
+
+function readLegacy(raw: string | null): { legacy: LegacyReferenceTemplate | null; warning: string } {
+  try {
+    if (raw == null) return { legacy: null, warning: "" };
+    const parsed: unknown = JSON.parse(raw);
+    const legacy = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? { ...DEFAULT_LEGACY_REFERENCE_TEMPLATE, ...parsed } : parsed;
+    if (!validLegacy(legacy)) throw new Error();
+    return { legacy, warning: "" };
+  } catch { return { legacy: null, warning: "无法读取旧参考模板，原内容已保留。" }; }
+}
+
+function decodeTemplate(legacyRaw: string | null, blocksRaw: string | null, revision: string | null) {
+  const legacy = readLegacy(legacyRaw);
+  try {
+    if (blocksRaw == null) return { ...legacy, blocks: null, revision };
+    const blocks: unknown = JSON.parse(blocksRaw);
+    if (!validBlocks(blocks)) throw new Error();
+    return { ...legacy, blocks, revision };
+  } catch {
+    return { ...legacy, blocks: null, revision: null, warning: "无法读取自定义参考模板，原内容已保留。" };
+  }
+}
+
 export const weeklyReferenceService = {
-  read(): { template: ReferenceTemplate; warning: string } {
+  readLocal() {
     try {
-      const raw = localStorage.getItem(KEY);
-      if (raw == null) return { template: { ...DEFAULT_REFERENCE_TEMPLATE }, warning: "" };
-      const parsed: unknown = JSON.parse(raw);
-      const saved = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? { ...DEFAULT_REFERENCE_TEMPLATE, ...parsed } : parsed;
-      if (!valid(saved)) throw new Error();
-      return { template: saved, warning: "" };
-    } catch { return { template: { ...DEFAULT_REFERENCE_TEMPLATE }, warning: "无法读取本机参考模板，暂用示例；原内容未被覆盖。" }; }
+      const { legacy, blocks } = readLegacyTemplateStorage();
+      return decodeTemplate(legacy, blocks, blocks);
+    } catch {
+      return { ...decodeTemplate(null, null, null), warning: "无法读取自定义参考模板，原内容已保留。" };
+    }
   },
-  save(template: ReferenceTemplate): void {
-    if (!valid(template)) throw new Error("请填写有效的参考时间。");
-    try { localStorage.setItem(KEY, JSON.stringify(template)); }
-    catch { throw new Error("参考模板未能保存；请保留当前页面后重试。"); }
+  async load() {
+    const revision = await loadWeeklyTemplateRecord();
+    const record = JSON.parse(revision) as { legacy?: unknown; blocks?: unknown } | null;
+    if (!record || ![record.legacy, record.blocks].every(value => value === null || typeof value === "string")) {
+      throw new Error("无法读取自定义参考模板，原内容已保留。");
+    }
+    return decodeTemplate(record.legacy as string | null, record.blocks as string | null, revision);
   },
-  movePeriod(sourceDate: string, targetDate: string, id: string, startMinute: number, constraints: FixedConstraint[] = []): void {
-    parseLocalDate(sourceDate); parseLocalDate(targetDate);
-    if (!/^[a-z-]+$/.test(id) || !Number.isInteger(startMinute) || startMinute < 0 || startMinute >= 1440) throw new Error("请选择有效的半小时时段。");
-    const current = this.read();
-    if (current.warning) throw new Error("参考模板损坏，原内容未修改。请先导出或修复模板。");
-    const periodOverrides = { ...current.template.periodOverrides };
-    if (sourceDate !== targetDate) periodOverrides[`${sourceDate}:${id}`] = -1;
-    periodOverrides[`${targetDate}:${id}`] = startMinute;
-    const next = { ...current.template, periodOverrides };
-    const placed = buildReferenceWeek(constraints, targetDate, next).find(day => day.date === targetDate)?.periods.find(period => period.id === id && period.start === startMinute);
-    if (!placed) throw new Error("该半小时时段被固定安排或睡眠占用，请选择其他时段。");
-    this.save(next);
+  async save(blocks: ReferenceBlock[], expectedRevision: string | null): Promise<string> {
+    if (!validBlocks(blocks)) throw new Error("参考时段数据无效，请核对名称、星期与时间。");
+    const value = JSON.stringify(blocks);
+    try {
+      if (isTauri()) {
+        if (expectedRevision !== null) {
+          const revision = JSON.stringify({ ...JSON.parse(expectedRevision), blocks: value });
+          if (await updateWeeklyTemplateRecord(revision, expectedRevision)) return revision;
+        }
+      } else if (saveLocalTemplateBlocks(value, expectedRevision)) {
+        return value;
+      }
+    } catch { throw new Error("参考模板未能保存；请保留当前页面后重试。"); }
+    throw new Error("参考模板已变化或无法读取，请重新打开后核对。");
   }
 };

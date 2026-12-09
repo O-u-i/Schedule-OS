@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import { PeekRating } from "../../shared/components/PeekRating";
 import { useI18n } from "../../shared/i18n";
 import { toErrorMessage } from "../../shared/errors";
+import { inclusiveLastDay, useTimelineDay } from "../timeline/timelineDates";
 import { WorkspaceIcon } from "../worktree/components/WorkspaceIcon";
 import { referenceService } from "./referenceService";
 import type { ReferenceOutlineDocument, ReferenceProject, ReferenceResponse, ReferenceScheduleItem, ReferenceSchedulePackage, ReferenceStage, ReferenceTheme } from "./types";
@@ -158,22 +159,37 @@ function ScheduleEmpty({ message, labels }: { message: string; labels: Labels })
   return <div className="reference-empty-state"><p>{message}</p><Link className="reference-empty-state__link" to="/plan">{labels.viewOutline}</Link></div>;
 }
 function ScheduleView({ schedule, view, labels }: { schedule: ReferenceSchedulePackage; view: "timeline" | "focus"; labels: Labels }) {
+  const today = useTimelineDay(view === "focus");
   const byId = new Map(schedule.items.map(item => [item.id, item]));
   const items = view === "focus" ? schedule.focus.flatMap(id => byId.get(id) ? [byId.get(id)!] : []) : schedule.items.slice().sort((a, b) => (a.start ?? a.end ?? "9999").localeCompare(b.start ?? b.end ?? "9999"));
-  if (!items.length) return <ScheduleEmpty message={view === "focus" ? labels.noFocus : labels.noScheduleItems} labels={labels} />;
-  const entry = (item: ReferenceScheduleItem) => {
+  const rows = items.flatMap(item => {
     const result = resolveItem(schedule, item);
-    if (!result) return null;
-    return <div className="reference-schedule__entry" key={item.id} style={themeColor(result.theme)}><StageRow stage={result.stage} labels={labels} prefix={`${result.theme.title} / ${result.project.title}`} time={dateRange(item)} /></div>;
-  };
-  if (view === "focus") return <div className="reference-schedule reference-schedule--focus">{items.map(entry)}</div>;
-  const groups = new Map<string, ReferenceScheduleItem[]>();
-  items.forEach(item => { const key = item.start ?? item.end ?? labels.unscheduled; groups.set(key, [...(groups.get(key) ?? []), item]); });
-  return <div className="reference-schedule reference-schedule--timeline">{[...groups.entries()].map(([date, group]) => <section className="reference-timeline-group" data-date={date} key={date}><h2>{date}</h2><div className="reference-timeline-group__items">{group.map(entry)}</div></section>)}</div>;
+    return result ? [{ item, ...result }] : [];
+  });
+  if (!rows.length) return <ScheduleEmpty message={view === "focus" ? labels.noFocus : labels.noScheduleItems} labels={labels} />;
+  const entry = ({ item, theme, project, stage }: typeof rows[number]) => <div className="reference-schedule__entry" key={item.id} style={themeColor(theme)}><StageRow stage={stage} labels={labels} prefix={`${theme.title} / ${project.title}`} time={dateRange(item)} /></div>;
+  if (view === "focus") {
+    const current = rows.filter(({ item }) => {
+      const lastDay = inclusiveLastDay(item.start, item.end);
+      return lastDay === null || lastDay >= today;
+    });
+    return current.length ? <div className="reference-schedule reference-schedule--focus">{current.map(entry)}</div> : <ScheduleEmpty message={labels.noFocus} labels={labels} />;
+  }
+
+  const byDate = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const key = row.item.start ?? row.item.end ?? labels.unscheduled;
+    const group = byDate.get(key) ?? [];
+    group.push(row);
+    byDate.set(key, group);
+  }
+  return <div className="reference-schedule reference-schedule--timeline">
+    {[...byDate].map(([date, group]) => <section className="reference-timeline-group" data-date={date} key={date}><h2>{date}</h2><div className="reference-timeline-group__items">{group.map(entry)}</div></section>)}
+  </div>;
 }
 
 export function ReferencePage({ view }: { view: View }) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const labels = locale === "en" ? words.en : words.zh;
   const { themeId } = useParams();
   const location = useLocation();
@@ -183,6 +199,7 @@ export function ReferencePage({ view }: { view: View }) {
   const [document, setDocument] = useState<ReferenceOutlineDocument | null>(null);
   const [schedule, setSchedule] = useState<ReferenceSchedulePackage | null>(null);
   const [sourceId, setSourceId] = useState<string | null>(null);
+  const [snapshotOnly, setSnapshotOnly] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [marks, setMarks] = useState<Marks>({});
@@ -195,6 +212,7 @@ export function ReferencePage({ view }: { view: View }) {
     if (result.source_id !== sourceIdRef.current) setMarks(readMarks(result.source_id));
     sourceIdRef.current = result.source_id;
     setSourceId(result.source_id);
+    setSnapshotOnly(result.snapshot_only === true);
     if (result.document) setDocument(result.document);
     if (result.schedule) setSchedule(result.schedule);
   }, []);
@@ -261,8 +279,9 @@ export function ReferencePage({ view }: { view: View }) {
   const title = view === "outline" ? labels.outline : view === "timeline" ? labels.timeline : labels.focus;
   const stale = schedule && (!document || schedule.outline_version !== document.version);
   return <div className="reference-page">
-    {!(view === "outline" && theme) && <header className="reference-header"><h1>{title}</h1><div className="reference-header__actions">{document && <button type="button" className="reference-text-button" disabled={loading} onClick={() => void choose()}>{labels.chooseAgain}</button>}<button type="button" className="reference-button" disabled={loading} onClick={() => void load(true)}>{labels.refresh}</button></div></header>}
+    {!(view === "outline" && theme) && <header className="reference-header"><h1>{title}</h1><div className="reference-header__actions">{view === "timeline" && <Link className="reference-text-button" to="/master-timeline">{t("查看主本时间线")}</Link>}{document && <button type="button" className="reference-text-button" disabled={loading} onClick={() => void choose()}>{labels.chooseAgain}</button>}<button type="button" className="reference-button" disabled={loading} onClick={() => void load(true)}>{labels.refresh}</button></div></header>}
     {error && <div className="reference-alert" role="alert">{error}</div>}
+    {snapshotOnly && <p className="reference-stale" role="status">{t("正在查看恢复的参考快照。重新选择原始大纲可继续实时刷新。")}</p>}
     {!document && loading && <p className="reference-empty" role="status">{labels.loading}</p>}
     {!document && !loading && <div className="reference-empty"><p>{labels.noOutline}</p><button type="button" className="reference-button" onClick={() => void choose()}>{labels.select}</button></div>}
     {view === "outline" && document && !themeId && <OutlineOverview document={document} labels={labels} search={search} setSearch={setSearch} showArchived={showArchived} setShowArchived={setShowArchived} />}

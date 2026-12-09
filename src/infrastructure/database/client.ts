@@ -1,26 +1,8 @@
 import Database from "@tauri-apps/plugin-sql";
-import { AppError } from "../../shared/errors";
 
 export const DATABASE_URL = "sqlite:personal-schedule-os.sqlite3";
 
-let database: Database | null = null;
-
+// Tauri preloads and migrates this pool. Restore swaps it under the native SQL lock.
 export async function getDatabase(): Promise<Database> {
-  if (!database) {
-    try {
-      database = await Database.load(DATABASE_URL);
-      await database.execute("PRAGMA foreign_keys = ON");
-    } catch (error) {
-      database = null;
-      throw new AppError("无法打开本地数据库。", error);
-    }
-  }
-  return database;
-}
-
-export async function closeDatabase(): Promise<void> {
-  if (database) {
-    await database.close();
-    database = null;
-  }
+  return Database.get(DATABASE_URL);
 }

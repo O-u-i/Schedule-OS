@@ -1,4 +1,284 @@
 use super::*;
+
+fn workspace_cli_fixture() -> PathBuf {
+    let serial = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let config = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-artifacts")
+        .join(format!("dot-workspace-{}-{serial}", std::process::id()));
+    fs::create_dir_all(&config).unwrap();
+    let db = dot_database();
+    db.execute_batch(
+        "INSERT INTO project_folders(id,name,created_at,updated_at) VALUES('folder-a','Synthetic folder','now','now');
+         INSERT INTO project_folder_members(folder_id,project_id,created_at,updated_at) VALUES('folder-a','p','now','now');
+         INSERT INTO app_settings(key,value,updated_at) VALUES('dot_workspace_read','true','now');
+         UPDATE work_nodes SET planned_start='2030-01-19',
+            metadata='{\"appointment_start_minute\":540}' WHERE id='n';
+         UPDATE agenda_items SET start_minute=510,end_minute=600 WHERE id='other-exam';
+         INSERT INTO agenda_items(id,title,created_at,updated_at) VALUES('pending','Synthetic pending','now','now');"
+    ).unwrap();
+    db.execute("VACUUM INTO ?1", [config.join(crate::DATABASE_FILE).to_string_lossy().as_ref()]).unwrap();
+    config
+}
+
+#[test]
+fn dot_settings_expose_only_top_level_sources_and_keep_read_and_write_opt_in() {
+    let config = workspace_cli_fixture();
+    let db = open_db(&config.join(crate::DATABASE_FILE), false).unwrap();
+    db.execute("DELETE FROM app_settings WHERE key='dot_workspace_read'", []).unwrap();
+    fs::write(config.join("index.md"), "- [[topic.md]]\n").unwrap();
+    fs::write(config.join("topic.md"), "# Synthetic topic {#topic}\n\n## Child project {#child}\n").unwrap();
+    crate::reference::bind_for_test(&config, &config.join("index.md")).unwrap();
+    let settings = |request| dot::settings_at(&config, request);
+    let args = ["workspace".into()];
+    let read = || dot::cli(&config, "--dot-read", &args);
+    let initial = settings(dot::SettingsRequest::List).unwrap();
+    assert_eq!(initial["scopes"], json!([
+        {"id":"reference:topic","kind":"reference","title":"Synthetic topic"},
+        {"id":"folder:folder-a","kind":"folder","title":"Synthetic folder"}
+    ]));
+    assert_eq!(initial["workspace_read"], false);
+    assert_eq!(initial["workspace_write"], false);
+    assert!(read().is_err());
+    assert!(settings(dot::SettingsRequest::SetWorkspace { read: true, write: true }).is_err());
+    settings(dot::SettingsRequest::SetWorkspace { read: true, write: false }).unwrap();
+    assert_eq!(read().unwrap()["write_enabled"], false);
+    settings(dot::SettingsRequest::SetWorkspace { read: true, write: true }).unwrap();
+    assert_eq!(read().unwrap()["write_enabled"], true);
+    settings(dot::SettingsRequest::SetWorkspace { read: false, write: false }).unwrap();
+    assert!(read().is_err());
+    let reenabled = settings(dot::SettingsRequest::SetWorkspace { read: true, write: false }).unwrap();
+    assert_eq!(reenabled["workspace_write"], false);
+    settings(dot::SettingsRequest::SetWorkspace { read: true, write: true }).unwrap();
+    drop(db);
+    fs::copy(config.join(crate::DATABASE_FILE), config.join(crate::STAGED_RESTORE_FILE)).unwrap();
+    crate::replace_from_staged(&config).unwrap();
+    let restored = settings(dot::SettingsRequest::List).unwrap();
+    assert_eq!(restored["workspace_read"], false);
+    assert_eq!(restored["workspace_write"], false);
+    assert!(read().is_err());
+}
+
+#[test]
+fn dot_workspace_starts_with_the_live_calendar_and_drills_into_both_top_level_sources() {
+    let config = workspace_cli_fixture();
+    fs::write(config.join("index.md"), "- [[topic.md]]\n").unwrap();
+    fs::write(config.join("topic.md"), "# Synthetic topic {#topic}\n\n## Synthetic reference project {#child}\n\n### Synthetic reference stage {#stage}\n\n- Synthetic stage action\n").unwrap();
+    crate::reference::bind_for_test(&config, &config.join("index.md")).unwrap();
+    let read = || dot::cli(&config, "--dot-read", &["workspace", "2030-01-19", "2030-01-20"].map(str::to_owned)).unwrap();
+    let first = read();
+    assert_eq!(first["timezone"], "Asia/Singapore");
+    assert_eq!(first["calendar"]["days"][0]["agenda"][0]["id"], "other-exam");
+    assert_eq!(first["calendar"]["days"][1]["agenda"][0]["start_minute"], Value::Null);
+    assert_eq!(first["calendar"]["pending"][0]["id"], "pending");
+    assert_eq!(first["calendar"]["conflicts"][0]["state"], "overlap");
+    assert_eq!(first["sources"].as_array().unwrap().len(), 2);
+    assert_eq!(first["sources"][0]["id"], "reference:topic");
+    assert_eq!(first["sources"][1]["id"], "folder:folder-a");
+    assert_eq!(first["reference"]["themes"][0]["projects"][0]["stages"][0]["actions"], json!(["Synthetic stage action"]));
+    assert_eq!(first["workspace"]["nodes"][0]["project_id"], "p");
+    assert!(first["workspace"]["projects"].as_array().unwrap().iter().any(|project| project["id"] == "other"));
+    assert!(!first.to_string().contains("PRIVATE_SCHEDULE_NOTE"));
+    // Refresh from the configured source even when ScheduleOS has not been reopened.
+    fs::write(config.join("topic.md"), "# Changed source {#topic}\n").unwrap();
+    assert_eq!(read()["sources"][0]["title"], "Changed source");
+    fs::write(config.join("reference-schedule.json"), "{invalid").unwrap();
+    let partial = read();
+    assert_eq!(partial["reference_schedule_unavailable"], true);
+    assert_eq!(partial["sources"][0]["title"], "Changed source");
+    assert_eq!(partial["calendar"]["days"][0]["agenda"][0]["id"], "other-exam");
+}
+
+#[test]
+fn dot_workspace_agenda_writes_are_opt_in_idempotent_and_refuse_a_newly_occupied_gap() {
+    let config = workspace_cli_fixture();
+    let start = (chrono::Utc::now().date_naive() + chrono::Duration::days(3)).to_string();
+    let read = || dot::cli(&config, "--dot-read", &["workspace".into(),start.clone(),start.clone()]).unwrap();
+    let write = |data: Value| dot::cli(&config, "--dot-add-agenda", &["workspace".into(),data.to_string()]);
+    let first = read();
+    let mut request = json!({
+        "master_id":first["master_id"],"base_revision":first["revision"],"request_id":"synthetic-open",
+        "title":"Synthetic temporary appointment","date":start,"start_minute":null,"duration_minutes":null
+    });
+    assert!(write(request.clone()).unwrap_err().contains("未开启"));
+    let db = open_db(&config.join(crate::DATABASE_FILE), false).unwrap();
+    db.execute_batch("INSERT INTO app_settings(key,value,updated_at) VALUES('dot_workspace_write','true','now');").unwrap();
+    let fresh = read();
+    assert!(fresh["calendar"]["days"][0]["blank"].as_bool().unwrap());
+    request["base_revision"] = fresh["revision"].clone();
+    let added = write(request.clone()).unwrap();
+    let replay = write(request.clone()).unwrap();
+    assert_eq!(added["id"], replay["id"]);
+    assert_eq!(replay["already_applied"], true);
+    assert_eq!(read()["calendar"]["days"][0]["agenda"].as_array().unwrap().len(), 1);
+    assert!(read()["calendar"]["days"][0]["agenda"][0]["start_minute"].is_null());
+    request["request_id"] = json!("synthetic-stale");
+    assert!(write(request.clone()).unwrap_err().contains("修订"));
+    request["base_revision"] = read()["revision"].clone();
+    request["plan"] = json!({"source":"workspace","id":"n"});
+    assert!(write(request).unwrap_err().contains("不再空白"));
+    assert_eq!(read()["calendar"]["days"][0]["agenda"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn dot_can_fill_a_calendar_gap_from_an_exact_plan_without_reporting_its_own_event_as_a_conflict() {
+    let config = workspace_cli_fixture();
+    let date = (chrono::Utc::now().date_naive() + chrono::Duration::days(3)).to_string();
+    let db = open_db(&config.join(crate::DATABASE_FILE), false).unwrap();
+    db.execute("UPDATE work_nodes SET planned_start=?1 WHERE id='n'", [&date]).unwrap();
+    dot::settings_at(&config, dot::SettingsRequest::SetWorkspace { read: true, write: true }).unwrap();
+    let read = || dot::cli(&config, "--dot-read", &["workspace".into(), date.clone(), date.clone()]).unwrap();
+    let before = read();
+    assert_eq!(before["calendar"]["gap_candidates"][0]["id"], "n");
+    let proposed = json!({
+        "master_id":before["master_id"],"base_revision":before["revision"],"request_id":"fill-from-plan",
+        "title":"Synthetic action","date":date,"start_minute":540,"duration_minutes":null,
+        "plan":{"source":"workspace","id":"n"}
+    });
+    let write = |payload: Value| dot::cli(&config, "--dot-add-agenda", &["workspace".into(), payload.to_string()]);
+    let mut changed = proposed.clone();
+    changed["start_minute"] = json!(600);
+    assert!(write(changed).unwrap_err().contains("不一致"));
+    let receipt = write(proposed).unwrap();
+    let after = read();
+    assert_eq!(after["calendar"]["days"][0]["agenda"][0]["id"], receipt["id"]);
+    assert_eq!(after["calendar"]["gap_candidates"], json!([]));
+    assert_eq!(after["calendar"]["conflicts"], json!([]));
+}
+
+fn dot_database() -> Connection {
+    let db = database();
+    for migration in [
+        include_str!("../../migrations/0013_temporary_agenda.sql"),
+        include_str!("../../migrations/0014_agenda_duration.sql"),
+        include_str!("../../migrations/0015_dot_pilot.sql"),
+        include_str!("../../migrations/0016_portable_reference.sql"),
+    ] {
+        db.execute_batch(migration).unwrap();
+    }
+    db.execute_batch(
+        "INSERT INTO projects(id,name,description,created_at,updated_at) VALUES
+           ('p','Synthetic Prep','PRIVATE_PROJECT_NOTE','now','now'),('other','PRIVATE_OTHER','', 'now','now');
+         INSERT INTO work_nodes(id,tree_id,title,description,position_x,position_y,created_at,updated_at)
+           SELECT 'n',id,'Synthetic action','PRIVATE_NODE_NOTE',0,0,'now','now' FROM work_trees WHERE project_id='p';
+         INSERT INTO work_nodes(id,tree_id,title,description,position_x,position_y,created_at,updated_at)
+           SELECT 'other-node',id,'PRIVATE_OTHER_NODE','',0,0,'now','now' FROM work_trees WHERE project_id='other';
+         INSERT INTO work_nodes(id,tree_id,title,status,include_in_progress,position_x,position_y,created_at,updated_at)
+           SELECT 'note',id,'PRIVATE_NOTE_TITLE','skipped',0,0,0,'now','now' FROM work_trees WHERE project_id='p';
+         INSERT INTO work_nodes(id,tree_id,title,status,position_x,position_y,created_at,updated_at)
+           SELECT 'skipped',id,'Synthetic skipped action','skipped',0,0,'now','now' FROM work_trees WHERE project_id='p';
+         INSERT INTO project_schedules(id,project_id,scheduled_date,start_progress,target_progress,note,target_node_ids,created_at,updated_at)
+           VALUES ('slot','p','2030-01-11',0,10,'PRIVATE_SCHEDULE_NOTE','[\"n\",\"note\"]','now','now'),
+                  ('other-slot','other','2030-01-10',0,10,'PRIVATE_OTHER_SCHEDULE','[]','now','now');
+         INSERT INTO agenda_items(id,title,scheduled_date,status,created_at,updated_at) VALUES
+           ('exam','Synthetic exam','2030-01-20','scheduled','now','now'),
+           ('other-exam','Synthetic exam','2030-01-19','scheduled','now','now');
+         INSERT INTO dot_binding VALUES(1,'p','exam',0);",
+    ).unwrap();
+    db
+}
+
+#[test]
+fn dot_reads_the_bound_live_exam_without_private_fields_or_inferred_time() {
+    let mut db = dot_database();
+    let first = dot::read_ielts(&mut db).expect("fresh scoped master read");
+    assert_eq!(first["exam"]["scheduled_date"], "2030-01-20");
+    assert_eq!(first["timezone"], "Asia/Shanghai");
+    assert!(first["queried_at"].as_str().unwrap().ends_with("+08:00"));
+    assert!(first["exam"]["start_minute"].is_null());
+    assert!(first["exam"]["end_minute"].is_null());
+    assert_eq!(first["schedules"].as_array().unwrap().len(), 1);
+    assert_eq!(first["schedules"][0]["node_ids"], json!(["n"]));
+    assert!(!first.to_string().contains("PRIVATE_"));
+    db.execute_batch("UPDATE agenda_items SET title='Synthetic rename',scheduled_date='2030-01-22' WHERE id='exam';").unwrap();
+    let changed = dot::read_ielts(&mut db).unwrap();
+    assert_eq!(changed["exam"]["title"], "Synthetic rename");
+    assert_eq!(changed["exam"]["scheduled_date"], "2030-01-22");
+    assert!(changed["revision"].as_i64() > first["revision"].as_i64());
+    db.execute_batch("UPDATE agenda_items SET status='cancelled' WHERE id='exam';").unwrap();
+    assert_eq!(dot::read_ielts(&mut db).unwrap()["exam"]["status"], "cancelled");
+    db.execute_batch("DELETE FROM agenda_items WHERE id='exam';").unwrap();
+    assert!(dot::read_ielts(&mut db).unwrap_err().contains("重新绑定"));
+}
+
+#[test]
+fn dot_write_is_opt_in_and_revision_bound_with_an_exact_replay_receipt() {
+    let mut db = dot_database();
+    db.execute_batch("UPDATE work_nodes SET planned_start='2030-01-10',deadline='2030-01-18' WHERE id='n'").unwrap();
+    let before = dot::read_ielts(&mut db).unwrap();
+    let args = |read: &Value, node: &str, date: &str| -> Vec<String> {
+        vec![
+            node.to_owned(),
+            date.to_owned(),
+            read["master_id"].as_str().unwrap().to_owned(),
+            read["revision"].to_string(),
+            "synthetic-request-a".to_owned(),
+        ]
+    };
+    let write = |db: &mut Connection, args: Vec<String>| dot::set_reference(db, &args);
+    assert!(write(&mut db, args(&before, "n", "2030-01-16")).is_err());
+    db.execute_batch("UPDATE dot_binding SET allow_write=1; UPDATE agenda_items SET title='New exam title' WHERE id='exam';").unwrap();
+    assert!(write(&mut db, args(&before, "n", "2030-01-16")).is_err());
+    let fresh = dot::read_ielts(&mut db).unwrap();
+    assert!(write(&mut db, args(&fresh, "missing", "2030-01-16")).is_err());
+    assert!(write(&mut db, args(&fresh, "other-node", "2030-01-16")).is_err());
+    assert!(write(&mut db, args(&fresh, "skipped", "2030-01-16")).is_err());
+    assert!(write(&mut db, args(&fresh, "n", "2030-02-30")).is_err());
+    let mut wrong_master = args(&fresh, "n", "2030-01-16");
+    wrong_master[2] = "different-master".into();
+    assert!(write(&mut db, wrong_master).unwrap_err().contains("主本 ID"));
+
+    let receipt = write(&mut db, args(&fresh, "n", "2030-01-16")).unwrap();
+    assert_eq!(receipt["old_reference_date"], Value::Null);
+    assert_eq!(receipt["new_reference_date"], "2030-01-16");
+    let saved = dot::read_ielts(&mut db).unwrap();
+    assert_eq!(saved["revision"], receipt["revision"]);
+    assert_eq!(saved["nodes"][0]["reference_date"], "2030-01-16");
+    assert_eq!(saved["nodes"][0]["planned_start"], "2030-01-10");
+    assert_eq!(saved["nodes"][0]["deadline"], "2030-01-18");
+    assert_eq!(saved["nodes"][0]["status"], "not_started");
+    assert_eq!(saved["exam"], fresh["exam"]);
+    assert_eq!(saved["schedules"], fresh["schedules"]);
+
+    let replay = write(&mut db, args(&fresh, "n", "2030-01-16")).unwrap();
+    assert_eq!(replay["already_applied"], true);
+    assert_eq!(replay["revision"], saved["revision"]);
+    assert!(write(&mut db, args(&fresh, "n", "2030-01-17")).is_err());
+    assert_eq!(dot::read_ielts(&mut db).unwrap()["revision"], saved["revision"]);
+    db.execute_batch("UPDATE work_nodes SET status='completed' WHERE id='n'").unwrap();
+    let completed = dot::read_ielts(&mut db).unwrap();
+    let mut other_request = args(&completed, "n", "2030-01-17");
+    other_request[4] = "synthetic-request-b".into();
+    assert!(write(&mut db, other_request).is_err());
+    assert_eq!(dot::read_ielts(&mut db).unwrap()["nodes"][0]["reference_date"], "2030-01-16");
+}
+
+#[test]
+fn dot_cli_refuses_maintenance_and_a_restored_copy_requires_binding_again() {
+    let serial = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let config = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-artifacts")
+        .join(format!("dot-restore-{}-{serial}", std::process::id()));
+    fs::create_dir_all(&config).unwrap();
+    let cli_read = || dot::cli(&config, "--dot-read", &["ielts".into()]);
+    assert!(cli_read().unwrap_err().contains("不可用"));
+    let database = config.join(crate::DATABASE_FILE);
+    let staged = config.join(crate::STAGED_RESTORE_FILE);
+    dot_database().execute("VACUUM INTO ?1", [database.to_string_lossy().as_ref()]).unwrap();
+    let first = cli_read().unwrap();
+    {
+        let _maintenance = crate::master_lock::try_acquire(&config, true).unwrap();
+        assert!(cli_read().unwrap_err().contains("维护"));
+        assert!(dot::cli(&config, "--dot-set-reference", &["ielts".into(),"n".into(),"2030-01-16".into(),"master".into(),"1".into(),"synthetic".into()]).is_err());
+        assert!(crate::replace_from_staged(&config).unwrap_err().contains("维护"));
+    }
+    fs::copy(&database, &staged).unwrap();
+    assert!(cli_read().unwrap_err().contains("恢复"));
+    crate::replace_from_staged(&config).unwrap();
+    assert!(cli_read().unwrap_err().contains("尚未绑定"));
+    let mut db = open_db(&database, false).unwrap();
+    assert_ne!(state(&db).unwrap().0, first["master_id"].as_str().unwrap());
+    db.execute("INSERT INTO dot_binding VALUES(1,'p','exam',0)", []).unwrap();
+    assert_eq!(dot::read_ielts(&mut db).unwrap()["exam"], first["exam"]);
+}
+
 #[test]
 fn reference_date_preview_and_save_preserve_execution_and_hard_dates() {
     let mut db = database();

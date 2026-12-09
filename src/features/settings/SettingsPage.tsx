@@ -8,6 +8,7 @@ import { settingsService } from "./settingsService";
 import { PlanDataSettings } from "../planning/PlanDataSettings";
 import { GlideSelect } from "../../shared/components/GlideSelect";
 import { ArchivedProjectsPanel } from "./ArchivedProjectsPanel";
+import { DotSettings } from "./DotSettings";
 import { version } from "../../../package.json";
 
 export function SettingsPage() {
@@ -51,11 +52,13 @@ export function SettingsPage() {
     try {
       const source = await backupService.chooseRestoreFile(backupLabels);
       if (!source) return;
-      if (!window.confirm(t("恢复会替换当前项目、安排、文件夹和工作树。应用会先创建安全副本，然后重新启动。确定继续吗？"))) return;
+      if (!window.confirm(t("恢复会替换包内覆盖的本地数据。应用会先保存数据库安全副本，恢复成功后刷新窗口。确定继续吗？"))) return;
       setBusy("restore");
       await backupService.validateAndRestore(source);
+      setMessage("数据包已恢复。");
     } catch (cause) {
       setError(toErrorMessage(cause));
+    } finally {
       setBusy("");
     }
   };
@@ -148,7 +151,7 @@ export function SettingsPage() {
       <section className="settings-card settings-card--stack">
         <div>
           <h2>{t("数据迁移与恢复")}</h2>
-          <p>{t("导出的 ZIP 数据包包含项目、安排、进度历史、文件夹、节点、连线、画布位置和界面折叠状态。包内文件均在同一级目录，可直接带到另一台电脑恢复。")}</p>
+          <p>{t("ZIP 数据包包含项目和画布、日历和实际记录、每周作息模板、参考大纲和排期快照，以及参考审阅和文件夹折叠状态。")}</p>
         </div>
         <div className="settings-actions">
           <button
@@ -165,6 +168,8 @@ export function SettingsPage() {
       </section>
 
       <PlanDataSettings />
+
+      <DotSettings disabled={Boolean(busy)} />
 
       <ArchivedProjectsPanel disabled={Boolean(busy)} />
 

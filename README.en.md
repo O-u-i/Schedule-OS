@@ -10,7 +10,9 @@ Schedule OS is a Windows desktop app for personal planning. Break a long project
 
 Open [GitHub Releases](https://github.com/O-u-i/Schedule-OS/releases/latest). Under `Assets`, download the Windows installer ending in `_x64-setup.exe`.
 
-The published installer is **v2.3.0**; the source in this repository is **2.6.1**. This guide describes the source. Run it from source to use the Markdown goal outline, weekly routine reference, or local plan exchange. The current app defaults to Simplified Chinese. You can switch to English in the app.
+The published installer is **v2.3.0**; the source in this repository is **2.7.0**. This guide describes the source. Run it from source to use the Markdown goal outline, weekly routine reference, or local plan exchange. The current app defaults to Simplified Chinese. You can switch to English in the app.
+
+The optional [local Dot integration](docs/dot-pilot.md) reads the current calendar and plans and can add one-time events when separately enabled. Saving does not trigger Dot.
 
 ## Start with one project
 
@@ -34,7 +36,7 @@ If you keep plans in Markdown, open **Goal outline** and choose a local `index.m
 
 The app stores adopted plans, schedules, and actual records in local SQLite. There is no cloud sync, team collaboration, or built-in planning model.
 
-- To back up or move to another computer, open **Data migration & restore** in **Settings** to export or restore a ZIP. Back up before upgrading. Back up your Markdown reference files separately, and set up your weekly routine template again after moving; the ZIP doesn't include either.
+- Open **Data migration & restore** in **Settings** to export or restore a ZIP. It contains projects and work tree canvases, calendar and actual records, weekly routine templates, and reference outline and timeline snapshots with review marks. The reference snapshots are available immediately after restore. To resume live refreshes on another computer, bring the original Markdown and reference schedule files and select the outline again.
 - To exchange plans, open **Exchange with Athena** in **Settings**, select a local directory outside Git worktrees, and export `snapshot.json`. An external planner can use it to prepare a `*.plan.json` package. Review the changes in the app and confirm before they are written to the database. If the database changed in the meantime, export a fresh snapshot and preview a new package. See the [plan exchange protocol](docs/planning-bridge.md).
 
 Keep real plans, health information, databases, exchange files, and backups outside Git worktrees. Don't attach them to issue reports.
@@ -47,8 +49,10 @@ On Windows, install Node.js 22 (at least 22.12), Rust stable with the MSVC toolc
 git clone https://github.com/O-u-i/Schedule-OS.git
 cd Schedule-OS
 npm.cmd ci
-npm.cmd run tauri dev
+npm.cmd run tauri:dev
 ```
+
+The development app uses a separate identifier and database directory, so it starts with an empty database. To reproduce existing data, export a backup from the installed app through **Settings → Data migration & restore**, then import it into the development app.
 
 Before submitting changes, run these checks:
 
@@ -61,7 +65,7 @@ npm.cmd run build
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-Run `npm.cmd run tauri -- build --bundles nsis` to build a per-user Windows installer. The tray, widget, and database upgrades still need separate checks on Windows after building.
+Run `npm.cmd run tauri:installer` to build a per-user Windows installer and copy it to `installers/` in the project root. Run the development app to inspect ordinary fixes; install the EXE only when checking the production install or upgrade flow. Git ignores `installers/`.
 
 The interface uses React and TypeScript. The desktop app uses Tauri 2 and Rust. See the [work tree design](docs/worktree-architecture.md) and [changelog](CHANGELOG.md) for details.
 

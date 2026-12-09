@@ -11,6 +11,10 @@ import "./plan-timeline.css";
 
 type Stop = { date: string; nodes: PlanNode[] };
 
+function referenceAnchor(node: PlanNode) {
+  return node.reference_date ?? node.planned_start ?? node.scheduled_date ?? node.deadline ?? node.planned_end;
+}
+
 function routeStops(nodes: PlanNode[], window: DateWindow) {
   const stops = new Map<string, PlanNode[]>([[window.start, []], [window.end, []]]);
   const add = (date: string | null, node: PlanNode) => {
@@ -20,7 +24,7 @@ function routeStops(nodes: PlanNode[], window: DateWindow) {
     stops.set(date, existing);
   };
   for (const node of nodes.filter(item => item.node_type !== "container").slice().sort(comparePlanNodes)) {
-    add(node.reference_date ?? node.planned_start ?? node.scheduled_date ?? node.deadline ?? node.planned_end, node);
+    add(referenceAnchor(node), node);
   }
   return Array.from(stops, ([date, stopNodes]): Stop => ({ date, nodes: stopNodes.sort(comparePlanNodes) })).sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -39,13 +43,12 @@ export function PlanTimeline({ nodes, window, statusFor = () => "unseen", onStat
   const frame = useRef<HTMLDivElement>(null);
   const [columns, setColumns] = useState(4);
   const [line, setLine] = useState({ path: "", width: 1, height: 1 });
-  const [editing, setEditing] = useState<string | null>(null);
+  const [edited, setEditing] = useState<PlanNode | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [dragging, setDragging] = useState({ id: "", date: "" });
   const dragCleanup = useRef(() => {});
   useEffect(() => () => dragCleanup.current(), []);
-  const edited = nodes.find(node => node.id === editing);
   const stops = useMemo(() => routeStops(nodes, window), [nodes, window]);
   const rows = Array.from({ length: Math.ceil(stops.length / columns) }, (_, i) => stops.slice(i * columns, (i + 1) * columns));
   useLayoutEffect(() => {
@@ -83,7 +86,7 @@ export function PlanTimeline({ nodes, window, statusFor = () => "unseen", onStat
     catch (cause) { setError(toErrorMessage(cause)); }
     finally { setSaving(false); }
   };
-  const open = (node: PlanNode) => { if (!busy && !saving) { setError(""); setEditing(node.id); } };
+  const open = (node: PlanNode) => { if (!busy && !saving) { setError(""); setEditing(node); } };
   const startDrag = (node: PlanNode, event: ReactPointerEvent<HTMLElement>) => {
     if (!onDateChange || busy || saving || event.button !== 0 || (event.target as HTMLElement).closest(".plan-path-hint")) return;
     dragCleanup.current();
@@ -109,7 +112,7 @@ export function PlanTimeline({ nodes, window, statusFor = () => "unseen", onStat
       if (next.pointerId !== pointerId) return;
       const date = active ? dropDate(next.clientX, next.clientY) : "";
       cleanup(); setDragging({ id: "", date: "" });
-      if (date && date !== (node.reference_date ?? node.planned_start ?? node.scheduled_date ?? node.deadline ?? node.planned_end)) void moveDate(node, date);
+      if (date && date !== referenceAnchor(node)) void moveDate(node, date);
     };
     const cancel = () => { cleanup(); setDragging({ id: "", date: "" }); };
     const escape = (next: KeyboardEvent) => { if (next.key === "Escape") cancel(); };
@@ -131,6 +134,6 @@ export function PlanTimeline({ nodes, window, statusFor = () => "unseen", onStat
     </div>
     {!stops.some(stop => stop.nodes.length) && <div className="plan-route-empty"><p>{t("这个窗口内还没有明确区间。")}</p><span>{t("不确定的方向可以先保留在大纲，不需要制造精确日期。")}</span></div>}
     {!edited && error && <p role="alert" className="plan-inline-error">{t(error)}</p>}
-    {edited && <PlanDialog title={edited.title} onClose={() => !saving && setEditing(null)}><div className="plan-timeline-editor"><ReferenceStatusControl name={edited.title} value={statusFor(edited)} onChange={value => onStatusChange?.(edited, value)} /><label>{t("参考日期")}<input type="date" required disabled={busy || saving || !onDateChange} value={edited.reference_date ?? edited.planned_start ?? edited.scheduled_date ?? edited.deadline ?? edited.planned_end ?? ""} onChange={event => void moveDate(edited, event.target.value)} /></label>{error && <p role="alert" className="plan-inline-error">{t(error)}</p>}</div></PlanDialog>}
+    {edited && <PlanDialog title={edited.title} onClose={() => !saving && setEditing(null)}><div className="plan-timeline-editor"><ReferenceStatusControl name={edited.title} value={statusFor(edited)} onChange={value => onStatusChange?.(edited, value)} /><label>{t("参考日期")}<input type="date" required disabled={busy || saving || !onDateChange} defaultValue={referenceAnchor(edited) ?? ""} onChange={event => void moveDate(edited, event.target.value)} /></label>{error && <p role="alert" className="plan-inline-error">{t(error)}</p>}</div></PlanDialog>}
   </section>;
 }

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.7.0 - Unreleased
+
+- Add opt-in live Dot reads of the calendar, one-time events, goal outline and workspace plans; keep top-level source selection separate from nested actions.
+- Allow authorized one-time additions through a revision-bound local command; fill only an empty day with a matching dated plan and never replace an existing calendar item.
+- Keep elapsed entries at their original dates on the timeline. Project archiving is a manual action.
+- Restore reliable Project Overview navigation and make weekly reference blocks editable by weekday without dragging. Preserve existing templates and agenda history.
+- Preserve the existing IELTS profile for already-bound users. Restoring a backup clears Dot authorization and write receipts.
+- Include weekly routine templates, reference snapshots and review marks in data packages. Restore compatible backups and reload the desktop views in the same process.
+
 ## 2.6.1 - 2026-10-29
 
 ### Changed

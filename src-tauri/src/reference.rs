@@ -1,6 +1,7 @@
 use crate::private_output::{is_link_or_reparse, reject_git_worktree};
 use chrono::{DateTime, NaiveDate, Utc};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -13,6 +14,7 @@ use tauri::{AppHandle, Manager};
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_TOTAL_BYTES: usize = 10 * 1024 * 1024;
 const MAX_THEMES: usize = 100;
+const MAX_STATE_BYTES: usize = MAX_TOTAL_BYTES * 3;
 const STATE_FILE: &str = "reference-state.json";
 const SCHEDULE_FILE: &str = "reference-schedule.json";
 static REFERENCE_LOCK: Mutex<()> = Mutex::new(());
@@ -111,6 +113,7 @@ pub struct ReferenceResponse {
     schedule: Option<ReferenceSchedule>,
     error: Option<String>,
     source_id: Option<String>,
+    snapshot_only: bool,
 }
 
 fn error(message: impl std::fmt::Display) -> String {
@@ -599,6 +602,77 @@ fn compile(index: &Path) -> Result<Outline, String> {
     Ok(outline)
 }
 
+fn live_outline(config: &Path) -> Result<Option<Outline>, String> {
+    read_state(config)?.source.as_deref().map(compile).transpose()
+}
+
+pub(crate) fn live_titles(config: &Path) -> Result<Vec<(String, String)>, String> {
+    Ok(live_outline(config)?.into_iter().flat_map(|outline| outline.themes)
+        .filter(|theme| !theme.archived).map(|theme| (theme.id, theme.title)).collect())
+}
+
+#[derive(Default)]
+pub(crate) struct DotReference {
+    pub(crate) outline: Option<serde_json::Value>,
+    pub(crate) plans: Vec<serde_json::Value>,
+    pub(crate) schedule_stale: bool,
+    pub(crate) schedule_unavailable: bool,
+}
+
+fn live_schedule(index: &Path) -> Result<Option<ReferenceSchedule>, String> {
+    let path = index.parent().ok_or("大纲入口缺少目录。")?.join(SCHEDULE_FILE);
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(error(e)),
+        Ok(_) => {
+            let input = serde_json::from_slice(&read_file(&path, MAX_FILE_BYTES)?).map_err(error)?;
+            validate_schedule(&input)?;
+            Ok(Some(input))
+        }
+    }
+}
+
+/// Never fall back to a cached outline or schedule after a failed live read.
+pub(crate) fn live_catalog(config: &Path) -> Result<DotReference, String> {
+    use serde_json::json;
+    let Some(index) = read_state(config)?.source else { return Ok(DotReference::default()); };
+    let document = compile(&index)?;
+    let (items, schedule_stale, schedule_unavailable) = match live_schedule(&index) {
+        Ok(Some(input)) if input.outline_version == document.version => (input.items, false, false),
+        Ok(Some(_)) => (vec![], true, false),
+        Ok(None) => (vec![], false, false),
+        Err(_) => (vec![], false, true),
+    };
+    let mut dated = Vec::new();
+    let themes: Vec<_> = document.themes.iter().filter(|theme| !theme.archived).map(|theme| {
+        let projects: Vec<_> = theme.projects.iter().filter(|project| !project.archived).map(|project| {
+            let stages: Vec<_> = project.stages.iter().filter(|stage| !stage.archived).map(|stage| {
+                let periods: Vec<_> = items.iter().filter(|item| item.theme_id == theme.id && item.project_id == project.id && item.stage_id == stage.id)
+                    .map(|item| json!({"start":item.start,"end":item.end})).collect();
+                dated.extend(items.iter().filter(|item| item.theme_id == theme.id && item.project_id == project.id && item.stage_id == stage.id)
+                    .filter_map(|item| Some(json!({
+                        "id":item.id,"title":stage.title,"date":item.start.as_ref()?,
+                        "end_date":item.end,"start_minute":null,"duration_minutes":null,"source":"reference",
+                        "scope_id":format!("reference:{}",theme.id)
+                    }))));
+                json!({"id":stage.id,"title":stage.title,"outcome":stage.outcome,"time":stage.time,"actions":stage.actions,"periods":periods})
+            }).collect();
+            json!({"id":project.id,"title":project.title,"outcome":project.outcome,"time":project.time,"stages":stages})
+        }).collect();
+        json!({"id":theme.id,"title":theme.title,"outcome":theme.outcome,"time":theme.time,"projects":projects})
+    }).collect();
+    Ok(DotReference {
+        outline: Some(json!({"version":document.version,"themes":themes})),
+        plans: dated, schedule_stale, schedule_unavailable,
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn bind_for_test(config: &Path, path: &Path) -> Result<(), String> {
+    let response = execute(config, ReferenceRequest { action: "bind".into(), path: Some(path.into()) });
+    response.error.map_or(Ok(()), Err)
+}
+
 fn valid_date(value: &str) -> bool {
     NaiveDate::parse_from_str(value, "%Y-%m-%d")
         .map(|date| date.format("%Y-%m-%d").to_string() == value)
@@ -701,21 +775,24 @@ fn write_json(path: &Path, value: &impl Serialize, replace: bool) -> Result<(), 
     result
 }
 
-fn read_state(config: &Path) -> Result<ReferenceState, String> {
-    let path = config.join(STATE_FILE);
-    if !path.exists() {
-        return Ok(ReferenceState::default());
+fn decode_state(bytes: &[u8]) -> Result<ReferenceState, String> {
+    if bytes.len() > MAX_STATE_BYTES {
+        return Err("参考快照超过大小限制。".into());
     }
-    let bytes = read_file(&path, (MAX_TOTAL_BYTES * 3) as u64)?;
     let state: ReferenceState =
-        serde_json::from_slice(&bytes).map_err(|e| error(format!("参考缓存损坏：{e}")))?;
+        serde_json::from_slice(bytes).map_err(|e| error(format!("参考缓存损坏：{e}")))?;
+    if state.source_id.as_ref().is_some_and(|id| {
+        id.len() != 64 || !id.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    }) {
+        return Err("参考快照标识无效。".into());
+    }
     if let (Some(source), Some(saved_id)) = (&state.source, &state.source_id) {
         if saved_id != &source_id(source) {
             return Err("参考缓存与绑定来源不一致。".into());
         }
     }
-    if state.source.is_none() && (state.document.is_some() || state.schedule.is_some()) {
-        return Err("参考缓存缺少绑定来源。".into());
+    if state.source.is_none() && state.source_id.is_none() && (state.document.is_some() || state.schedule.is_some()) {
+        return Err("参考快照缺少标识。".into());
     }
     if let Some(outline) = &state.document {
         valid_outline(outline)?;
@@ -724,6 +801,97 @@ fn read_state(config: &Path) -> Result<ReferenceState, String> {
         validate_schedule(schedule)?;
     }
     Ok(state)
+}
+
+fn read_legacy_state(config: &Path) -> Result<ReferenceState, String> {
+    let path = config.join(STATE_FILE);
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ReferenceState::default()),
+        Err(e) => Err(error(e)),
+        Ok(_) => decode_state(&read_file(&path, MAX_STATE_BYTES as u64)?),
+    }
+}
+
+fn read_db_state(db: &Connection) -> Result<Option<ReferenceState>, String> {
+    db.query_row("SELECT state_json FROM reference_state WHERE singleton = 1", [], |row| row.get::<_, String>(0))
+        .optional().map_err(error)?
+        .map(|json| decode_state(json.as_bytes())).transpose()
+}
+
+fn write_db_state(db: &Connection, state: &ReferenceState) -> Result<(), String> {
+    let json = serde_json::to_string(state).map_err(error)?;
+    if json.len() > MAX_STATE_BYTES {
+        return Err("参考快照超过大小限制。".into());
+    }
+    db.execute(
+        "INSERT INTO reference_state(singleton, state_json) VALUES (1, ?1)
+         ON CONFLICT(singleton) DO UPDATE SET state_json = excluded.state_json",
+        [json],
+    ).map_err(error)?;
+    Ok(())
+}
+
+fn open_reference_db(config: &Path, flags: OpenFlags) -> Result<Option<Connection>, String> {
+    let database = config.join(super::DATABASE_FILE);
+    if !database.is_file() {
+        return Ok(None);
+    }
+    let db = Connection::open_with_flags(database, flags).map_err(error)?;
+    let version = db.query_row("PRAGMA user_version", [], |row| row.get::<_, u64>(0)).map_err(error)?;
+    Ok((version >= 16).then_some(db))
+}
+
+fn read_state(config: &Path) -> Result<ReferenceState, String> {
+    if let Some(db) = open_reference_db(config, OpenFlags::SQLITE_OPEN_READ_ONLY)? {
+        if let Some(state) = read_db_state(&db)? {
+            return Ok(state);
+        }
+    }
+    read_legacy_state(config)
+}
+
+fn write_state(config: &Path, state: &ReferenceState) -> Result<(), String> {
+    match open_reference_db(config, OpenFlags::SQLITE_OPEN_READ_WRITE)? {
+        Some(db) => write_db_state(&db, state),
+        None => write_json(&config.join(STATE_FILE), state, true),
+    }
+}
+
+fn unlink_source(state: &mut ReferenceState) {
+    if let Some(source) = state.source.take() {
+        state.source_id = Some(source_id(&source));
+    }
+}
+
+pub(crate) fn prepare_export(config: &Path, copy: &Path) -> Result<(), String> {
+    let mut state = read_state(config)?;
+    if let Some(index) = &state.source {
+        if let Ok(document) = compile(index) {
+            state.document = Some(document);
+            if let Ok(schedule) = live_schedule(index) {
+                state.schedule = schedule;
+            }
+        }
+    }
+    unlink_source(&mut state);
+    let db = Connection::open_with_flags(copy, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(error)?;
+    write_db_state(&db, &state)
+}
+
+pub(crate) fn prepare_import(config: &Path, staged: &Path, source_version: u64) -> Result<(), String> {
+    let db = Connection::open_with_flags(staged, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(error)?;
+    if source_version >= 16 {
+        let mut state = read_db_state(&db)?.unwrap_or_default();
+        unlink_source(&mut state);
+        write_db_state(&db, &state)
+    } else {
+        // Old backups did not carry references. Keep the receiving app's reference state.
+        // A missing row still permits reading the receiving app's legacy cache.
+        if let Ok(state) = read_state(config) {
+            write_db_state(&db, &state)?;
+        }
+        Ok(())
+    }
 }
 
 fn execute(config: &Path, request: ReferenceRequest) -> ReferenceResponse {
@@ -735,6 +903,7 @@ fn execute(config: &Path, request: ReferenceRequest) -> ReferenceResponse {
                 schedule: None,
                 error: Some(error),
                 source_id: None,
+                snapshot_only: false,
             }
         }
     };
@@ -748,17 +917,16 @@ fn execute(config: &Path, request: ReferenceRequest) -> ReferenceResponse {
             next.source = Some(path);
             next.document = Some(document);
             next.schedule = None;
-            write_json(&config.join(STATE_FILE), &next, true)
+            write_state(config, &next)
         })(),
         "read" | "refresh" => (|| {
-            let path = state.source.as_ref().ok_or("请选择大纲入口文件。")?;
+            let Some(path) = state.source.as_ref() else { return Ok(()); };
             let document = compile(path)?;
             next.document = Some(document);
-            write_json(&config.join(STATE_FILE), &next, true)
+            write_state(config, &next)
         })(),
         "read_schedule" => (|| {
             let Some(index) = state.source.as_ref() else {
-                next.schedule = None;
                 return Ok(());
             };
             let path = index
@@ -769,7 +937,7 @@ fn execute(config: &Path, request: ReferenceRequest) -> ReferenceResponse {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     next.schedule = None;
                     return if state.schedule.is_some() {
-                        write_json(&config.join(STATE_FILE), &next, true)
+                        write_state(config, &next)
                     } else {
                         Ok(())
                     };
@@ -782,7 +950,7 @@ fn execute(config: &Path, request: ReferenceRequest) -> ReferenceResponse {
                 .map_err(|e| error(format!("参考排期格式无效：{e}")))?;
             validate_schedule(&schedule)?;
             next.schedule = Some(schedule);
-            write_json(&config.join(STATE_FILE), &next, true)
+            write_state(config, &next)
         })(),
         _ => Err("不支持的参考资料操作。".into()),
     };
@@ -792,11 +960,13 @@ fn execute(config: &Path, request: ReferenceRequest) -> ReferenceResponse {
     let source_id = state
         .source_id
         .or_else(|| state.source.as_ref().map(|p| source_id(p)));
+    let snapshot_only = state.source.is_none() && (state.document.is_some() || state.schedule.is_some());
     ReferenceResponse {
         document: state.document,
         schedule: state.schedule,
         error: result.err(),
         source_id,
+        snapshot_only,
     }
 }
 
@@ -810,6 +980,7 @@ pub fn handle_reference_request(app: AppHandle, request: ReferenceRequest) -> Re
                 schedule: None,
                 error: Some("参考读取暂不可用，请重启后重试。".into()),
                 source_id: None,
+                snapshot_only: false,
             }
         }
     };
@@ -821,6 +992,7 @@ pub fn handle_reference_request(app: AppHandle, request: ReferenceRequest) -> Re
                 schedule: None,
                 error: Some(error(e)),
                 source_id: None,
+                snapshot_only: false,
             }
         }
     };
@@ -830,8 +1002,15 @@ pub fn handle_reference_request(app: AppHandle, request: ReferenceRequest) -> Re
             schedule: None,
             error: Some(error(e)),
             source_id: None,
+            snapshot_only: false,
         };
     }
+    let _master = match super::master_lock::try_acquire(&config, false) {
+        Ok(guard) => guard,
+        Err(message) => return ReferenceResponse {
+            document: None, schedule: None, error: Some(message), source_id: None, snapshot_only: false,
+        },
+    };
     execute(&config, request)
 }
 
