@@ -2,6 +2,16 @@
 
 <p align="center"><a href="README.zh.md"><kbd>简体中文</kbd></a> · <strong>English</strong></p>
 
+## Dot × ScheduleOS
+
+<p align="center"><img src="dot/dot-logo.png" alt="Dot: a pale cloud with two eyes" width="120" /></p>
+
+Send the [ScheduleOS reference](dot/knowledge/scheduleos.md) and the [short starter prompt](dot/setup-prompt.md) together in your chat with Dot. Then use everyday language in the same chat, for example:
+
+> I'm visiting Singapore on Friday and coming back Sunday evening. Add it to my one-off events in ScheduleOS.
+
+**Sending files does not connect Dot to ScheduleOS.** Dot can check the calendar and add an event only if it has authorized access to the OS tools. Without it, Dot can give you a list to enter manually. See the [Dot guide](dot/README.md).
+
 <p align="center"><img src="public/logo-160.svg" srcset="public/logo-320.svg 2x" alt="" width="128" height="128" /></p>
 
 Schedule OS is a Windows desktop app for personal planning. Break a long project into steps, put the next one on the calendar, and record what you actually got done. You don't need an account, and your projects and records stay on your computer.
@@ -10,9 +20,7 @@ Schedule OS is a Windows desktop app for personal planning. Break a long project
 
 Open [GitHub Releases](https://github.com/O-u-i/Schedule-OS/releases/latest). Under `Assets`, download the Windows installer ending in `_x64-setup.exe`.
 
-The published installer is **v2.3.0**; the source in this repository is **2.7.0**. This guide describes the source. Run it from source to use the Markdown goal outline, weekly routine reference, or local plan exchange. The current app defaults to Simplified Chinese. You can switch to English in the app.
-
-The optional [local Dot integration](docs/dot-pilot.md) reads the current calendar and plans and can add one-time events when separately enabled. Saving does not trigger Dot.
+This guide covers **2.7.0**. The app defaults to Simplified Chinese; you can switch to English in Settings.
 
 ## Start with one project
 

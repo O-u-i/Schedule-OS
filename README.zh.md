@@ -2,6 +2,16 @@
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md"><kbd>English</kbd></a></p>
 
+## Dot × ScheduleOS
+
+<p align="center"><img src="dot/dot-logo.png" alt="Dot：带两只眼睛的浅色云朵" width="120" /></p>
+
+第一次在 Dot 对话里，把 [ScheduleOS 参考资料](dot/knowledge/scheduleos.md)和[这条短提示词](dot/setup-prompt.md)一起发给 Dot。以后在同一对话里直接说，例如：
+
+> 周五我去新加坡旅游，周日晚上回来，帮我在 OS 里安排临时日程。
+
+**发资料不会接通本机 OS。** Dot 能使用已授权的本机读写工具时，才可以查日历并添加；没有连接时就给出可手动录入的清单。详见 [Dot 使用指南](dot/README.md)。
+
 <p align="center"><img src="public/logo-160.svg" srcset="public/logo-320.svg 2x" alt="" width="128" height="128" /></p>
 
 Schedule OS 是一款 Windows 本地计划应用，供个人使用。你可以把长期项目拆成几步，在日历上安排下一步，再记录实际做到了哪里。无需注册账号，项目和记录保存在本机。
@@ -10,7 +20,7 @@ Schedule OS 是一款 Windows 本地计划应用，供个人使用。你可以�
 
 打开 [GitHub Releases](https://github.com/O-u-i/Schedule-OS/releases/latest)，在 `Assets` 中下载以 `_x64-setup.exe` 结尾的 Windows 安装包。
 
-目前公开安装包是 **v2.3.0**，仓库源码为 **2.7.0**。下文介绍的是源码中的功能；要试用 Markdown 目标大纲、每周作息参考或本地计划交换，请从源码运行。当前源码默认使用简体中文，可在应用内切换到英文。
+本指南适用于 **2.7.0**。应用默认使用简体中文，可在设置中切换为英文。
 
 ## 从一个项目开始
 
@@ -36,7 +46,6 @@ Schedule OS 是一款 Windows 本地计划应用，供个人使用。你可以�
 
 - 在「设置 → 数据迁移与恢复」导出或恢复 ZIP。数据包包含项目和工作树画布、日历和实际记录、每周作息模板，以及参考大纲、排期快照和审阅标记。恢复后可直接查看参考快照。换机后若需继续实时刷新，请另行带上原始 Markdown 文件和排期文件，然后重新选择大纲入口。
 - 交换计划：在「设置 → 与 Athena 交换」选择 Git 工作树之外的本机目录，导出 `snapshot.json`。外部工具可据此准备 `*.plan.json`；在应用里核对差异并确认后才会写入主本。如果主本已变化，重新导出快照并预览新包。详见 [计划交换协议](docs/planning-bridge.md)。
-- Dot 联动默认关闭。启用后可现读日历、临时日程与计划，并可另行授权新增一次性日程；保存不会主动推送。详见 [Dot 本机协议](docs/dot-pilot.md)。
 
 真实计划、健康资料、数据库、交换文件和备份请放在 Git 工作树之外，不要作为问题附件上传。
 
