@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toErrorMessage } from "../../shared/errors";
 import type { Project } from "./domain";
 import { projectService } from "./projectService";
@@ -8,16 +8,20 @@ export function useProjects() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const generation = useRef<symbol | null>(null);
 
   const reload = useCallback(async () => {
+    const request = Symbol();
+    generation.current = request;
     setLoading(true);
     setError("");
     try {
-      setProjects(await projectService.list());
+      const next = await projectService.list();
+      if (request === generation.current) setProjects(next);
     } catch (cause) {
-      setError(toErrorMessage(cause));
+      if (request === generation.current) setError(toErrorMessage(cause));
     } finally {
-      setLoading(false);
+      if (request === generation.current) setLoading(false);
     }
   }, []);
 
@@ -35,9 +39,12 @@ export function useProjects() {
     }).then((cleanup) => {
       if (disposed) cleanup();
       else unlisten = cleanup;
+    }).catch(() => {
+      if (!disposed) setError("自动刷新不可用，请重新读取。");
     });
     return () => {
       disposed = true;
+      generation.current = null;
       unlisten();
     };
   }, [reload]);

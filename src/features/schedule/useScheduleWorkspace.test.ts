@@ -1,13 +1,78 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as changeBus from "../../infrastructure/events/dataChangeBus";
 import type { ProjectSchedule } from "./domain";
 const mocks = vi.hoisted(() => ({ listRange: vi.fn() }));
 vi.mock("./scheduleService", () => ({ scheduleService: mocks }));
-vi.mock("../../infrastructure/events/dataChangeBus", () => ({ subscribeDataChanged: async () => () => undefined }));
 import { useScheduleWorkspace } from "./useScheduleWorkspace";
-afterEach(() => vi.useRealTimers());
+const { publishDataChanged } = changeBus;
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 beforeEach(() => { vi.clearAllMocks(); mocks.listRange.mockResolvedValue([]); window.location.hash = ""; });
 describe("calendar month navigation", () => {
+  it("keeps the loaded month and retries a failed subscription on manual refresh", async () => {
+    const subscribe = vi.spyOn(changeBus, "subscribeDataChanged")
+      .mockRejectedValueOnce(new Error("synthetic transport detail"));
+    mocks.listRange.mockResolvedValue([{ id: "kept", scheduledDate: "2031-02-10" }]);
+    const { result } = renderHook(() => useScheduleWorkspace());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.schedules[0]?.id).toBe("kept");
+    expect(result.current.subscriptionError).toBe("自动刷新不可用，请重新读取。");
+    await act(async () => { await result.current.reload(); });
+    expect(subscribe).toHaveBeenCalledTimes(2);
+    expect(result.current.subscriptionError).toBe("");
+  });
+  it("reads once when saving results emits several changes and explicitly refreshes in one frame", async () => {
+    const { result } = renderHook(() => useScheduleWorkspace());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    mocks.listRange.mockClear().mockResolvedValue([{ id: "saved", scheduledDate: result.current.selectedDate }]);
+    vi.useFakeTimers();
+    await act(async () => {
+      await publishDataChanged("schedule", "saved");
+      await publishDataChanged("worktree", "project");
+      await publishDataChanged("progress", "saved");
+      await result.current.reload();
+    });
+    expect(result.current.schedules[0]?.id).toBe("saved");
+    await act(async () => { vi.advanceTimersToNextFrame(); });
+    expect(mocks.listRange).toHaveBeenCalledTimes(1);
+  });
+  it("coalesces background updates, discards invalidated responses and allows retry after errors", async () => {
+    let finishOld!: (items: ProjectSchedule[]) => void;
+    mocks.listRange.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockRejectedValueOnce(new Error("读取失败"));
+    const { result } = renderHook(() => useScheduleWorkspace());
+    vi.useFakeTimers();
+    await act(async () => {
+      await publishDataChanged("worktree");
+      await publishDataChanged("progress");
+      finishOld([{ id: "stale", scheduledDate: result.current.selectedDate } as ProjectSchedule]);
+    });
+    expect(result.current.schedules).toEqual([]);
+    await act(async () => { vi.advanceTimersToNextFrame(); });
+    expect(mocks.listRange).toHaveBeenCalledTimes(2);
+    expect(result.current.error).toBe("读取失败");
+    await act(async () => { await result.current.reload(); });
+    expect(result.current.error).toBe("");
+    expect(result.current.loading).toBe(false);
+  });
+  it("skips unrelated changes and clears scheduled reads on navigation and unmount", async () => {
+    const { result, unmount } = renderHook(() => useScheduleWorkspace());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    vi.useFakeTimers();
+    await act(async () => {
+      await publishDataChanged("settings");
+      await publishDataChanged("folder");
+      vi.advanceTimersToNextFrame();
+      await publishDataChanged("project");
+      result.current.nextMonth();
+    });
+    await act(async () => { vi.advanceTimersToNextFrame(); });
+    expect(mocks.listRange).toHaveBeenCalledTimes(2);
+    await publishDataChanged("schedule");
+    unmount();
+    vi.advanceTimersToNextFrame();
+    expect(mocks.listRange).toHaveBeenCalledTimes(2);
+  });
   it("opens the date of a one-time event deep link instead of the current month", async () => {
     window.location.hash = "#/calendar?date=2031-02-10&event=synthetic-event";
     const { result } = renderHook(() => useScheduleWorkspace());

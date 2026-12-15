@@ -477,6 +477,7 @@ const english: Record<string, string> = {
   "重提目标节点": "Resubmit target nodes",
   "完成目标节点": "Complete target nodes",
   "正在加载…": "Loading…",
+  "自动刷新不可用，请重新读取。": "Automatic refresh unavailable. Reload the data.",
   "重试": "Retry",
   "当前实际进度": "Current actual progress",
   "项目进度": "Project progress",

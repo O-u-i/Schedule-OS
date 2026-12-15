@@ -2,16 +2,17 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WeeklyReference } from "./WeeklyReference";
-import { agendaRepository } from "../routine/agendaRepository";
+import { agendaRepository } from "../../infrastructure/database/agendaRepository";
 import { agendaService, type RoutineEvent } from "../routine/agendaService";
 import { todayKey } from "../../shared/dates";
 import { planService } from "./planService";
 
-vi.mock("../routine/agendaRepository", () => ({ agendaRepository: {
+vi.mock("../../infrastructure/database/agendaRepository", () => ({ agendaRepository: {
   listPending: vi.fn(), listRange: vi.fn(), getCheckin: vi.fn(),
   create: vi.fn(), schedule: vi.fn(), update: vi.fn(), cancel: vi.fn(), checkIn: vi.fn()
 } }));
-vi.mock("@tauri-apps/api/event", () => ({ emit: vi.fn(async () => undefined) }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }));
+vi.mock("@tauri-apps/api/event", () => ({ emitTo: vi.fn(async () => undefined) }));
 vi.mock("./planService", () => ({ planService: { version: vi.fn() } }));
 
 const pending: RoutineEvent = {

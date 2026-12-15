@@ -67,6 +67,18 @@ export interface ScheduleNodeOption {
   isOptional: boolean;
 }
 
+export function groupByScheduledDate<T extends { scheduledDate: string | null }>(items: readonly T[]) {
+  const dates = new Map<string, T[]>();
+  for (const item of items) {
+    const date = item.scheduledDate;
+    if (date === null) continue;
+    const group = dates.get(date);
+    if (group) group.push(item);
+    else dates.set(date, [item]);
+  }
+  return dates;
+}
+
 export function isCivilDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const [year, month, day] = value.split("-").map(Number);

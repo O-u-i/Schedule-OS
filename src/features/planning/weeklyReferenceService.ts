@@ -61,6 +61,7 @@ function decodeTemplate(legacyRaw: string | null, blocksRaw: string | null, revi
 }
 
 export const weeklyReferenceService = {
+  usesDatabase: isTauri,
   readLocal() {
     try {
       const { legacy, blocks } = readLegacyTemplateStorage();

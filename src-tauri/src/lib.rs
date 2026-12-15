@@ -1,9 +1,11 @@
-use std::ffi::OsString;
+mod backup;
 mod master_lock;
 mod planning;
 mod private_output;
 mod reference;
+use backup::consistent_database_copy;
 pub use reference::run_cli as run_reference_cli;
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -24,11 +26,6 @@ const DATABASE_FILE: &str = "personal-schedule-os.sqlite3";
 const DATABASE_URL: &str = "sqlite:personal-schedule-os.sqlite3";
 const STAGED_RESTORE_FILE: &str = "restore-staging.sqlite3";
 const PRE_RESTORE_FILE: &str = "personal-schedule-os.pre-restore.sqlite3";
-const PRE_V3_MIGRATION_FILE: &str = "personal-schedule-os.pre-v3.sqlite3";
-const PRE_V9_MIGRATION_FILE: &str = "personal-schedule-os.pre-v9.sqlite3";
-const PRE_V10_MIGRATION_FILE: &str = "personal-schedule-os.pre-v10.sqlite3";
-const PRE_V13_MIGRATION_FILE: &str = "personal-schedule-os.pre-v13.sqlite3";
-const PRE_V14_MIGRATION_FILE: &str = "personal-schedule-os.pre-v14.sqlite3";
 const PACKAGE_DATABASE_FILE: &str = "personal-schedule-os.sqlite3";
 const PACKAGE_MANIFEST_FILE: &str = "manifest.json";
 const PACKAGE_UI_STATE_FILE: &str = "ui-state.json";
@@ -391,26 +388,6 @@ fn extract_data_package(source: &Path, staged_database: &Path) -> Result<String,
     Ok(ui_state)
 }
 
-fn backup_before_v3_migration(app: &AppHandle) -> Result<(), String> {
-    let database = app_data_file(app, DATABASE_FILE)?;
-    let backup = app_data_file(app, PRE_V3_MIGRATION_FILE)?;
-    if database.is_file() && !backup.exists() {
-        fs::copy(database, backup)
-            .map_err(|error| format!("创建 v2 迁移前安全副本失败：{error}"))?;
-    }
-    Ok(())
-}
-
-fn backup_before_v9_migration(app: &AppHandle) -> Result<(), String> {
-    let database = app_data_file(app, DATABASE_FILE)?;
-    let backup = app_data_file(app, PRE_V9_MIGRATION_FILE)?;
-    if database.is_file() && !backup.exists() {
-        fs::copy(database, backup)
-            .map_err(|error| format!("创建 v9 迁移前安全副本失败：{error}"))?;
-    }
-    Ok(())
-}
-
 fn show_window(app: &AppHandle, label: &str) -> Result<(), String> {
     let window = app
         .get_webview_window(label)
@@ -464,76 +441,6 @@ fn backup_database(app: AppHandle, destination_path: String) -> Result<(), Strin
     consistent_database_copy(&source, &destination)
 }
 
-fn consistent_database_copy(source: &Path, destination: &Path) -> Result<(), String> {
-    let db = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|error| format!("无法读取待备份的主本：{error}"))?;
-    db.busy_timeout(std::time::Duration::from_secs(5))
-        .and_then(|_| db.execute("VACUUM INTO ?1", [destination.to_string_lossy().as_ref()]))
-        .map_err(|error| format!("无法创建一致的主本备份：{error}"))?;
-    Ok(())
-}
-
-fn backup_before_v10_migration(app: &AppHandle) -> Result<(), String> {
-    let database = app_data_file(app, DATABASE_FILE)?;
-    let backup = app_data_file(app, PRE_V10_MIGRATION_FILE)?;
-    if database.is_file() && !backup.exists() {
-        fs::copy(database, backup)
-            .map_err(|error| format!("创建 v10 迁移前安全副本失败：{error}"))?;
-    }
-    Ok(())
-}
-
-fn backup_before_v13_migration(app: &AppHandle) -> Result<(), String> {
-    let database = app_data_file(app, DATABASE_FILE)?;
-    let backup = app_data_file(app, PRE_V13_MIGRATION_FILE)?;
-    backup_v13_database(&database, &backup)
-}
-
-fn backup_before_v14_migration(app: &AppHandle) -> Result<(), String> {
-    let database = app_data_file(app, DATABASE_FILE)?;
-    let backup = app_data_file(app, PRE_V14_MIGRATION_FILE)?;
-    if !database.is_file() || backup.exists() { return Ok(()); }
-    let connection = Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
-        .map_err(|error| format!("无法读取 v14 迁移前数据库：{error}"))?;
-    let version: u64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(|error| format!("无法读取 v14 迁移前 schema：{error}"))?;
-    if version < 14 {
-        connection.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])
-            .map_err(|error| format!("创建 v14 一致安全副本失败：{error}"))?;
-    }
-    Ok(())
-}
-
-fn backup_before_schema_migration(app: &AppHandle, target: u64) -> Result<(), String> {
-    let database = app_data_file(app, DATABASE_FILE)?;
-    let backup = app_data_file(app, &format!("personal-schedule-os.pre-v{target}.sqlite3"))?;
-    if !database.is_file() || backup.exists() { return Ok(()); }
-    let db = Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|error| format!("无法读取 v{target} 迁移前数据库：{error}"))?;
-    let version: u64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(|error| format!("无法读取 v{target} 迁移前 schema：{error}"))?;
-    if version < target {
-        drop(db);
-        consistent_database_copy(&database, &backup)?;
-    }
-    Ok(())
-}
-
-fn backup_v13_database(database: &Path, backup: &Path) -> Result<(), String> {
-    if !database.is_file() || backup.exists() { return Ok(()); }
-    let connection = Connection::open_with_flags(
-        database,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ).map_err(|error| format!("无法读取 v13 迁移前数据库：{error}"))?;
-    let version: u64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(|error| format!("无法读取 v13 迁移前 schema：{error}"))?;
-    if version < 13 {
-        connection.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])
-            .map_err(|error| format!("创建 v13 一致安全副本失败：{error}"))?;
-    }
-    Ok(())
-}
-
 #[tauri::command]
 fn export_data_package(
     app: AppHandle,
@@ -561,7 +468,7 @@ fn export_package(config: &Path, destination: &Path, ui_state_json: &str, export
     let temporary = destination.with_file_name(format!(".schedule-os-{}-{nonce}.tmp", std::process::id()));
     let result = (|| {
         consistent_database_copy(&source, &copy)?;
-        reference::prepare_export(config, &copy)?;
+        backup::prepare_portable_copy(config, &copy)?;
         write_data_package(&copy, &temporary, ui_state_json, exported_at)?;
         fs::rename(&temporary, destination).map_err(|error| format!("无法保存数据包：{error}"))
     })();
@@ -651,9 +558,7 @@ fn prepare_restored_master(staged: &Path, current: &Path) -> Result<(), String> 
                 last_exported_revision=-1, exchange_directory=?1 WHERE singleton=1",
                 [exchange_directory]).map_err(restore_error)?;
     if version >= 15 {
-        tx.execute_batch("DELETE FROM dot_binding; DELETE FROM dot_reference_receipts;
-                          DELETE FROM app_settings WHERE key IN ('dot_workspace_read','dot_workspace_write');")
-            .map_err(restore_error)?;
+        backup::clear_local_dot_state(&tx).map_err(restore_error)?;
     }
     tx.commit().map_err(restore_error)?;
     Ok(())
@@ -724,8 +629,23 @@ async fn migrate_staged_database(staged: &Path) -> Result<(), String> {
         .map_err(|error| format!("无法打开暂存备份：{error}"))?;
     restore_migrator(PACKAGE_SCHEMA_VERSION).run_direct(&mut connection).await
         .map_err(|error| format!("备份无法升级到当前版本：{error}"))?;
+    // Integrity checks alone miss broken relationships. Check once after legacy
+    // schemas have acquired planning_state, while the current pool is untouched.
+    let has_master: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM planning_state WHERE singleton=1
+         AND typeof(revision)='integer' AND revision>=0)",
+    ).fetch_one(&mut connection).await.map_err(|error| format!("无法检查备份中的计划主本：{error}"))?;
+    let broken_link = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_optional(&mut connection).await
+        .map_err(|error| format!("无法检查备份中的外键关系：{error}"))?;
     sqlx::Connection::close(connection).await
         .map_err(|error| format!("无法关闭已升级的暂存备份：{error}"))?;
+    if !has_master {
+        return Err("备份缺少有效的计划主本或修订号，未替换当前数据库。".into());
+    }
+    if broken_link.is_some() {
+        return Err("备份含有失效的外键引用，未替换当前数据库。".into());
+    }
     validate_restore_database(staged)?;
     Ok(())
 }
@@ -1011,15 +931,7 @@ pub fn run() {
                 .setup(|app, _api| {
                     let database = app_data_file(app, DATABASE_FILE).map_err(io::Error::other)?;
                     let guard = master_lock::startup(database.parent().unwrap()).map_err(io::Error::other)?;
-                    backup_before_v3_migration(app)
-                        .and_then(|_| backup_before_v9_migration(app))
-                        .and_then(|_| backup_before_v10_migration(app))
-                        .and_then(|_| backup_before_v13_migration(app))
-                        .and_then(|_| backup_before_v14_migration(app))
-                        .and_then(|_| planning::backup_before_migration(app))
-                        .and_then(|_| backup_before_schema_migration(app, 15))
-                        .and_then(|_| backup_before_schema_migration(app, 16))
-                        .map_err(io::Error::other)?;
+                    backup::before_migration(&database).map_err(io::Error::other)?;
                     app.manage(StartupLock(std::sync::Mutex::new(Some(guard))));
                     Ok(())
                 })
@@ -1097,7 +1009,7 @@ mod backup_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        backup_v13_database, ensure_database_writable, ensure_sqlite_extension, ensure_zip_extension,
+        ensure_database_writable, ensure_sqlite_extension, ensure_zip_extension,
         extract_data_package, normalized_migration_sql, probe_database_writable,
         remove_sqlite_sidecars, validate_restore_database, write_data_package,
         should_exit_on_window_close,
@@ -1123,24 +1035,6 @@ mod tests {
         let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-artifacts");
         fs::create_dir_all(&directory).expect("create ignored test artifact directory");
         directory.join(format!("v13-{}-{nonce}.{suffix}", std::process::id()))
-    }
-
-    #[test]
-    fn creates_one_consistent_pre_v13_backup_before_schema_upgrade() {
-        let database = routine_test_file("sqlite3");
-        let backup = routine_test_file("pre-v13.sqlite3");
-        {
-            let connection = Connection::open(&database).expect("create source database");
-            connection.execute_batch("CREATE TABLE marker(value TEXT); INSERT INTO marker VALUES('preserved'); PRAGMA user_version=12;").expect("prepare v12 schema");
-        }
-        backup_v13_database(&database, &backup).expect("create pre-migration backup");
-        backup_v13_database(&database, &backup).expect("existing backup is not replaced");
-        let original = Connection::open(&database).expect("open source");
-        let copied = Connection::open_with_flags(&backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).expect("open backup read only");
-        assert_eq!(original.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 12);
-        assert_eq!(copied.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 12);
-        assert_eq!(copied.query_row("SELECT value FROM marker", [], |row| row.get::<_, String>(0)).unwrap(), "preserved");
-        assert!(backup_v13_database(Path::new("missing.sqlite3"), &routine_test_file("missing.sqlite3")).is_ok());
     }
 
     #[test]

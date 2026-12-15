@@ -1,5 +1,10 @@
 // Only app-owned diagnostics: paths, filenames and unknown details stay verbatim.
 export const platformEnglish: Record<string, string> = {
+  "参考审阅标记无效。": "Invalid reference review marks.",
+  "界面状态无效。": "Invalid interface state.",
+  "文件夹折叠状态无效。": "Invalid folder collapse settings.",
+  "备份缺少有效的计划主本或修订号，未替换当前数据库。": "The backup lacks a valid plan master or revision. The current database was not replaced.",
+  "备份含有失效的外键引用，未替换当前数据库。": "The backup has broken references. The current database was not replaced.",
   "迁移并恢复数据库": "migrating and restoring the database",
   "刷新应用窗口": "reloading the app windows",
   "恢复失败（{stage}）。{detail}": "Restore failed while {stage}. {detail}",

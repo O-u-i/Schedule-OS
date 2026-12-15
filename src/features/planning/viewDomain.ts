@@ -88,6 +88,11 @@ export function shortDate(value: string | null | undefined): string {
   return value ? value.slice(5).replace("-", "/") : "日期待定";
 }
 
+/** Reference placement does not change execution dates or appointment ordering. */
+export function referenceAnchor(node: PlanNode) {
+  return node.reference_date ?? node.planned_start ?? node.scheduled_date ?? node.deadline ?? node.planned_end;
+}
+
 /** Old snapshots may omit the time. A start never implies an end. */
 export function validAppointment(node: Pick<PlanNode, "planned_start" | "planned_end" | "appointment_start_minute">): boolean {
   const minute = node.appointment_start_minute;

@@ -5,10 +5,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
 import { autostartService } from "../infrastructure/platform/autostartService";
 import { I18nProvider } from "../shared/i18n";
+import "../styles.css";
 vi.mock("../infrastructure/platform/autostartService", () => ({ autostartService: { getEnabled: vi.fn(async () => true), ensureDefault: vi.fn(), setEnabled: vi.fn() } }));
 vi.mock("../infrastructure/platform/windowService", () => ({ windowService: { showWidget: vi.fn() } }));
 describe("safe application startup", () => {
   beforeEach(() => vi.clearAllMocks());
+  it("keeps the skip link out of the grid and sizes navigation before any route loads", () => {
+    const { container } = render(<MemoryRouter><AppShell /></MemoryRouter>);
+    expect(screen.getByRole("link", { name: "跳到主要内容" })).toHaveStyle({ position: "fixed" });
+    expect(container.querySelector(".app-shell")).toHaveStyle({ display: "grid" });
+    expect(getComputedStyle(document.documentElement).getPropertyValue("--plan-panel")).toBeTruthy();
+    const icons = screen.getByRole("navigation").querySelectorAll("svg");
+    expect(icons.length).toBeGreaterThan(0);
+    for (const icon of icons) expect(icon).toHaveStyle({ width: "19px", height: "19px" });
+  });
   it("places daily planning first and leaves legacy module reference data untouched", () => {
     localStorage.clear();
     const legacy = JSON.stringify({ "/plan": "referenced", "/timeline": "not_referenced" });

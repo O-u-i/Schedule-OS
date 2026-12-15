@@ -11,10 +11,12 @@ beforeEach(() => { vi.clearAllMocks(); });
 describe("reference service", () => {
   it("reads the outline and the independent schedule through the native reference interface", async () => {
     vi.mocked(invoke).mockResolvedValue({ document: null, schedule: null, error: null });
+    await referenceService.readWorkspace();
     await referenceService.read();
     await referenceService.refresh();
     await referenceService.readSchedule();
     expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["handle_reference_request", { request: { action: "read_workspace" } }],
       ["handle_reference_request", { request: { action: "read" } }],
       ["handle_reference_request", { request: { action: "refresh" } }],
       ["handle_reference_request", { request: { action: "read_schedule" } }]

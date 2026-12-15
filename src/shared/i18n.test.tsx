@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider, useI18n } from "./i18n";
 import { syncNativeLocale } from "../infrastructure/platform/localeService";
@@ -15,6 +15,15 @@ function Diagnostic({ message }: { message: string }) {
 }
 
 describe("application language", () => {
+  it("keeps native diagnostic details out of application console messages", async () => {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(syncNativeLocale).mockRejectedValueOnce(new Error("synthetic-private-name"));
+    try {
+      render(<I18nProvider><Editor /></I18nProvider>);
+      await waitFor(() => expect(warning).toHaveBeenCalled());
+      expect(warning).toHaveBeenCalledWith("Native interface language synchronization failed");
+    } finally { warning.mockRestore(); }
+  });
   beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); });
   it("defaults to Chinese without a provider", () => {
     render(<Editor />);

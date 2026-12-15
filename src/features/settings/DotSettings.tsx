@@ -1,3 +1,4 @@
+import { hasDesktopBridge } from "../../infrastructure/platform/runtime";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { GlideSelect } from "../../shared/components/GlideSelect";
@@ -7,7 +8,7 @@ import { dotSettingsService, type DotChoices } from "./dotSettingsService";
 
 export function DotSettings({ disabled }: { disabled: boolean }) {
   const { t } = useI18n();
-  const native = "__TAURI_INTERNALS__" in window;
+  const native = hasDesktopBridge();
   const [choices, setChoices] = useState<DotChoices | null>(null);
   const [scopeId, setScopeId] = useState("");
   const [busy, setBusy] = useState(false);

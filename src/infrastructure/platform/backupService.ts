@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { loadWeeklyTemplateRecord } from "../database/weeklyTemplateStorage";
+import { isReferenceMarksKey, parseMarks } from "../database/referenceMarkStorage";
 import { AppError } from "../../shared/errors";
 
 export interface BackupDialogLabels {
@@ -35,10 +36,9 @@ const UI_STATE_STORAGE_KEYS = [
   "schedule-collapsed-folder-ids",
   "worktree-collapsed-folder-ids"
 ] as const;
-const REFERENCE_MARKS_KEY = /^scheduleos\.reference-marks\.v1\.[a-f0-9]{64}$/;
 
 function storedReferenceMarkKeys(): string[] {
-  return Object.keys(localStorage).filter(key => REFERENCE_MARKS_KEY.test(key));
+  return Object.keys(localStorage).filter(isReferenceMarksKey);
 }
 
 function exportUiState(): string {
@@ -60,40 +60,48 @@ function exportUiState(): string {
   const referenceMarks = Object.fromEntries(storedReferenceMarkKeys().flatMap(key => {
     try {
       const mark: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
-      return mark && typeof mark === "object" && !Array.isArray(mark) ? [[key, mark]] : [];
+      return [[key, parseMarks(mark)]];
     } catch { return []; }
   }));
   return JSON.stringify({ ...state, referenceMarks });
 }
 
-function restoreUiState(value: string): void {
+// Validate before apply_staged_restore: malformed UI metadata must not replace a working master.
+function prepareUiState(value: string) {
   const parsed: unknown = JSON.parse(value);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("界面状态无效。");
   const state = parsed as Record<string, unknown>;
+  const writes = new Map<string, string>();
   for (const key of UI_STATE_STORAGE_KEYS) {
     const candidate = state[key];
-    if (Array.isArray(candidate) && candidate.every((item) => typeof item === "string")) {
-      localStorage.setItem(key, JSON.stringify(candidate));
+    if (candidate === undefined) continue;
+    if (!Array.isArray(candidate) || !candidate.every((item) => typeof item === "string")) {
+      throw new Error("文件夹折叠状态无效。");
     }
+    writes.set(key, JSON.stringify(candidate));
   }
-  if (state.referenceMarks && typeof state.referenceMarks === "object" && !Array.isArray(state.referenceMarks)) {
-    for (const key of storedReferenceMarkKeys()) localStorage.removeItem(key);
+  if (state.referenceMarks !== undefined) {
+    if (!state.referenceMarks || typeof state.referenceMarks !== "object" || Array.isArray(state.referenceMarks)) {
+      throw new Error("参考审阅标记无效。");
+    }
     for (const [key, marks] of Object.entries(state.referenceMarks)) {
-      if (REFERENCE_MARKS_KEY.test(key) && marks && typeof marks === "object" && !Array.isArray(marks)) {
-        localStorage.setItem(key, JSON.stringify(marks));
-      }
+      if (!isReferenceMarksKey(key)) throw new Error("参考审阅标记无效。");
+      writes.set(key, JSON.stringify(parseMarks(marks, true)));
     }
   }
+  return () => {
+    for (const [key, data] of writes) localStorage.setItem(key, data);
+    // Legacy packages have no referenceMarks. Only a successful explicit replacement retires old sources.
+    if (state.referenceMarks !== undefined) {
+      for (const key of storedReferenceMarkKeys()) if (!writes.has(key)) localStorage.removeItem(key);
+    }
+  };
 }
 
 function restoreErrorDetail(error: unknown): string {
   if (typeof error === "string" && error.trim()) return error;
   if (error instanceof Error && error.message.trim()) return error.message;
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return "未知错误";
-  }
+  return "未知错误";
 }
 
 export const backupService = {
@@ -143,11 +151,12 @@ export const backupService = {
         await invoke("stage_restore", { sourcePath });
       }
       staged = true;
+      const restoreUiState = prepareUiState(uiStateJson);
       stage = "迁移并恢复数据库";
       await invoke("apply_staged_restore");
       replaced = true;
       stage = "恢复界面状态";
-      restoreUiState(uiStateJson);
+      restoreUiState();
       stage = "刷新应用窗口";
       await invoke("reload_restored_views");
     } catch (error) {

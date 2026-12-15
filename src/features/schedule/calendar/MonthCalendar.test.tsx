@@ -38,6 +38,33 @@ function schedule(index: number): ProjectSchedule {
 afterEach(() => localStorage.removeItem("scheduleos.locale"));
 
 describe("MonthCalendar drag feedback", () => {
+  it("indexes the agenda once across drag updates and reindexes when events move or are cancelled", () => {
+    const readStatus = vi.fn(() => "scheduled" as const);
+    const first: RoutineEvent = {
+      id: "a", title: "First", scheduledDate: "2026-07-27", startMinute: null, endMinute: null,
+      get status() { return readStatus(); }, updatedAt: "v1"
+    };
+    const second: RoutineEvent = { ...first, id: "b", title: "Second" };
+    readStatus.mockClear();
+    const props = {
+      range: monthGrid(new Date(2026, 6, 15)), byDate: new Map(), selectedDate: "2026-07-27",
+      onSelectDate: vi.fn(), onOpenSchedule: vi.fn(), dragging: true, pointerOverDate: "",
+      dropPulseDate: "", animated: false, routineEvents: [first, second]
+    };
+    const { container, rerender } = render(<MonthCalendar {...props} />);
+    rerender(<MonthCalendar {...props} pointerOverDate="2026-07-28" />);
+    expect(readStatus).toHaveBeenCalledTimes(1);
+    const titles = (day: string) => Array.from(
+      container.querySelectorAll(`[data-schedule-date="${day}"] .schedule-chip__name`),
+      el => el.textContent
+    );
+    expect(titles("2026-07-27")).toEqual(["First", "Second"]);
+    rerender(<MonthCalendar {...props} routineEvents={[
+      { ...first, scheduledDate: "2026-07-28" }, { ...second, status: "cancelled" }
+    ]} />);
+    expect(titles("2026-07-27")).toEqual([]);
+    expect(titles("2026-07-28")).toEqual(["First"]);
+  });
   it("marks every date as a target and raises the hovered date", () => {
     const range = monthGrid(new Date(2026, 6, 15));
     const { container } = render(

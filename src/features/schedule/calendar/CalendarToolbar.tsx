@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { useI18n } from "../../../shared/i18n";
 import { GlideSelect } from "../../../shared/components/GlideSelect";
 
@@ -26,7 +26,16 @@ export function CalendarToolbar({ anchor, minYear, maxYear, canPrevious, canNext
     if (!/^\d{4}$/.test(yearInput) || !Number.isInteger(nextYear) || nextYear < minYear || nextYear > maxYear) { setInvalid(true); return; }
     setInvalid(!onSelectMonth(nextYear, nextMonth));
   };
-  const caption = new Intl.DateTimeFormat(locale, { year: "numeric", month: "long" }).format(anchor);
+  const caption = useMemo(
+    () => new Intl.DateTimeFormat(locale, { year: "numeric", month: "long" }).format(anchor),
+    [locale, anchor]
+  );
+  const months = useMemo(() => {
+    const format = new Intl.DateTimeFormat(locale, { month: "long" });
+    return Array.from({ length: 12 }, (_, index) => ({
+      value: String(index + 1), label: format.format(new Date(2026, index, 1))
+    }));
+  }, [locale]);
   return (
     <div className="calendar-navigation">
       <div className="calendar-navigation__main">
@@ -41,9 +50,7 @@ export function CalendarToolbar({ anchor, minYear, maxYear, canPrevious, canNext
         <label htmlFor={`${id}-year`}>{t("年份")}</label>
         <input id={`${id}-year`} type="number" inputMode="numeric" min={minYear} max={maxYear} step={1} value={yearInput} aria-invalid={invalid} aria-describedby={`${id}-hint${invalid ? ` ${id}-error` : ""}`} onChange={(event) => { setYearInput(event.target.value); setInvalid(false); }} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); commit(); } else if (event.key === "Escape") { setYearInput(String(year)); setInvalid(false); } }} />
         <label htmlFor={`${id}-month`}>{t("月份")}</label>
-        <GlideSelect id={`${id}-month`} ariaLabel={t("月份")} value={String(month)} onChange={(event) => commit(Number(event.target.value))}>
-          {Array.from({ length: 12 }, (_, index) => <option key={index} value={index + 1}>{new Intl.DateTimeFormat(locale, { month: "long" }).format(new Date(2026, index, 1))}</option>)}
-        </GlideSelect>
+        <GlideSelect id={`${id}-month`} ariaLabel={t("月份")} options={months} value={String(month)} onChange={(event) => commit(Number(event.target.value))} />
         <button type="button" className="button button--primary calendar-jump" onClick={() => commit()}>{t("前往")}</button>
       </div>
       <span id={`${id}-hint`} className="calendar-navigation__hint">{t("年份范围：{min}–{max}", { min: minYear, max: maxYear })}</span>

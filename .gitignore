@@ -9,6 +9,7 @@ src-tauri/target/
 
 
 AGENTS.md
+AGENTS.override.md
 CLAUDE.md
 .agents/
 .codex/
@@ -24,6 +25,10 @@ artifacts/
 backups/
 *.sqlite*
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
+.schedule-os-*.tmp
 *.zip
 .env
 .env.*
@@ -37,6 +42,7 @@ exchange/
 snapshot.json
 snapshot.*.tmp
 *.plan.json
+*.plan.json.tmp
 reference-state.json
 reference-schedule.json
 reference-operations.json

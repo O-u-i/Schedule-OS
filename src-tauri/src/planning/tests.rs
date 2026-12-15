@@ -1149,32 +1149,6 @@ fn feedback_snapshot_status_detects_missing_and_invalid_files_without_writing() 
 }
 
 #[test]
-fn pre_migration_backup_includes_wal_and_never_overwrites() {
-    let db = database();
-    let unique: String = db
-        .query_row("SELECT lower(hex(randomblob(12)))", [], |r| r.get(0))
-        .unwrap();
-    let dir = std::env::temp_dir().join(format!("scheduleos-backup-{unique}"));
-    fs::create_dir(&dir).unwrap();
-    let source = dir.join("source.sqlite3");
-    let backup = dir.join("backup.sqlite3");
-    let live = Connection::open(&source).unwrap();
-    live.execute_batch("PRAGMA journal_mode=WAL;PRAGMA user_version=10;CREATE TABLE synthetic(value TEXT);INSERT INTO synthetic VALUES('wal-committed');").unwrap();
-    backup_v10_database(&source, &backup).unwrap();
-    let copy = Connection::open(&backup).unwrap();
-    assert_eq!(
-        copy.query_row("SELECT value FROM synthetic", [], |r| r.get::<_, String>(0))
-            .unwrap(),
-        "wal-committed"
-    );
-    drop(copy);
-    backup_v10_database(&source, &backup).unwrap();
-    drop(live);
-    fs::remove_file(source).unwrap();
-    fs::remove_file(backup).unwrap();
-    fs::remove_dir(dir).unwrap();
-}
-#[test]
 fn parent_cycles_and_evidence_mutation_rejected() {
     let mut db = database();
     let (p, c) = package(

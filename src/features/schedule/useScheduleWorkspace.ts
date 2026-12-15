@@ -4,7 +4,7 @@ import { monthGrid, parseLocalDate, shiftMonth, todayKey, toLocalDateKey } from 
 import { agendaLocation } from "../routine/agendaNavigation";
 import { toErrorMessage } from "../../shared/errors";
 import { useI18n } from "../../shared/i18n";
-import type { ProjectSchedule } from "./domain";
+import { groupByScheduledDate, type ProjectSchedule } from "./domain";
 import { scheduleService } from "./scheduleService";
 
 // Existing storage uses four-digit civil dates. Reserve the adjacent year for
@@ -33,7 +33,15 @@ export function useScheduleWorkspace() {
   const activeRange = useRef(rangeKey);
   activeRange.current = rangeKey;
   const requestId = useRef(0);
+  const pendingFrame = useRef<number | null>(null);
+  const cancelRefresh = useCallback(() => {
+    if (pendingFrame.current === null) return;
+    cancelAnimationFrame(pendingFrame.current);
+    pendingFrame.current = null;
+  }, []);
   const alive = useRef(true);
+  const [subscriptionError, setSubscriptionError] = useState("");
+  const [subscriptionAttempt, setSubscriptionAttempt] = useState(0);
   const [result, setResult] = useState<{ key: string; schedules: ProjectSchedule[]; loading: boolean; error: string }>({ key: "", schedules: [], loading: true, error: "" });
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
@@ -49,37 +57,51 @@ export function useScheduleWorkspace() {
 
   const reload = useCallback(async () => {
     if (!alive.current || activeRange.current !== rangeKey) return;
+    cancelRefresh();
     const request = ++requestId.current;
     const current = () => alive.current && request === requestId.current && activeRange.current === rangeKey;
-    if (activeRange.current === rangeKey) setResult((previous) => ({ ...previous, loading: previous.key !== rangeKey, error: "" }));
+    setResult((previous) => ({ ...previous, loading: previous.key !== rangeKey, error: "" }));
     try {
       const schedules = await scheduleService.listRange(range.start, range.end);
       if (current()) setResult({ key: rangeKey, schedules, loading: false, error: "" });
     } catch (cause) {
       if (current()) setResult({ key: rangeKey, schedules: [], loading: false, error: toErrorMessage(cause) });
     }
-  }, [range.end, range.start, rangeKey]);
+  }, [cancelRefresh, range.end, range.start, rangeKey]);
 
   useEffect(() => { void reload(); }, [reload]);
   useEffect(() => {
     let disposed = false;
     let unlisten: () => void = () => {};
-    void subscribeDataChanged((payload) => { if (!disposed && payload.entity !== "settings") void reload(); }).then((cleanup) => {
-      if (disposed) cleanup(); else unlisten = cleanup;
+    void subscribeDataChanged(({ entity }) => {
+      if (disposed || activeRange.current !== rangeKey || entity === "settings" || entity === "folder") return;
+      // A single submission publishes schedule, worktree and progress. Invalidate
+      // stale results now, but let an explicit post-save reload take precedence.
+      if (pendingFrame.current !== null) return;
+      requestId.current++;
+      pendingFrame.current = requestAnimationFrame(() => {
+        pendingFrame.current = null;
+        void reload();
+      });
+    }).then((cleanup) => {
+      if (disposed) { cleanup(); return; }
+      unlisten = cleanup;
+      setSubscriptionError("");
+    }).catch(() => {
+      if (!disposed) setSubscriptionError("自动刷新不可用，请重新读取。");
     });
-    return () => { disposed = true; unlisten(); };
-  }, [reload]);
+    return () => { disposed = true; cancelRefresh(); unlisten(); };
+  }, [cancelRefresh, rangeKey, reload, subscriptionAttempt]);
+
+  const refresh = useCallback(() => {
+    if (subscriptionError && alive.current && activeRange.current === rangeKey) {
+      setSubscriptionAttempt(attempt => attempt + 1);
+    }
+    return reload();
+  }, [rangeKey, reload, subscriptionError]);
 
   const schedules = result.key === rangeKey ? result.schedules : EMPTY_SCHEDULES;
-  const byDate = useMemo(() => {
-    const dates = new Map<string, ProjectSchedule[]>();
-    for (const schedule of schedules) {
-      const items = dates.get(schedule.scheduledDate) ?? [];
-      items.push(schedule);
-      dates.set(schedule.scheduledDate, items);
-    }
-    return dates;
-  }, [schedules]);
+  const byDate = useMemo(() => groupByScheduledDate(schedules), [schedules]);
   const selectMonth = useCallback((year: number, month: number) => {
     if (!validMonth(year, month)) return false;
     setNavigation((value) => ({ anchor: monthDate(year, month), selectedDate: selectedInMonth(value.selectedDate, year, month) }));
@@ -103,6 +125,7 @@ export function useScheduleWorkspace() {
     setSelectedDate: (date: string) => setNavigation((value) => ({ ...value, selectedDate: date })),
     previousMonth: () => moveMonth(-1), nextMonth: () => moveMonth(1),
     currentMonth: () => setNavigation({ anchor: new Date(), selectedDate: todayKey() }),
-    reload
+    subscriptionError,
+    reload: refresh
   };
 }

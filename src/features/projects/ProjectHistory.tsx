@@ -1,9 +1,6 @@
 import { useI18n } from "../../shared/i18n";
 import { useEffect, useState } from "react";
-import {
-  progressHistoryRepository,
-  type ProgressHistoryEntry
-} from "../../infrastructure/database/progressHistoryRepository";
+import { projectService, type ProgressHistoryEntry } from "./projectService";
 import { Modal } from "../../shared/components/Modal";
 import { formatChineseDate, formatDateTime } from "../../shared/dates";
 import { toErrorMessage } from "../../shared/errors";
@@ -21,10 +18,13 @@ export function ProjectHistory({
   const [error, setError] = useState("");
 
   useEffect(() => {
-    progressHistoryRepository
-      .listForProject(project.id)
-      .then(setEntries)
-      .catch((cause) => setError(toErrorMessage(cause)));
+    let active = true;
+    setEntries([]);
+    setError("");
+    void projectService.listHistory(project.id)
+      .then(history => { if (active) setEntries(history); })
+      .catch(cause => { if (active) setError(toErrorMessage(cause)); });
+    return () => { active = false; };
   }, [project.id]);
 
   return (

@@ -1,5 +1,5 @@
-import { getDatabase } from "../../infrastructure/database/client";
-import type { RoutineEvent } from "./agendaService";
+import { getDatabase } from "./client";
+import type { RoutineEvent } from "../../features/routine/domain";
 
 const COLUMNS = "id, title, scheduled_date AS scheduledDate, start_minute AS startMinute, end_minute AS endMinute, status, updated_at AS updatedAt, duration_minutes AS durationMinutes";
 export const agendaRepository = {

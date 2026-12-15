@@ -19,6 +19,26 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe("single planning route", () => {
+  it("resolves one consistent path per visible action, even with duplicate entries on the same date", () => {
+    const first = makeNode("a", { reference_date: window.start, planned_start: window.start });
+    const nodes = [
+      { ...first, title: "later duplicate", planned_start: window.end },
+      makeNode("b", { reference_date: window.start }),
+      first,
+      makeNode("outside", { planned_start: "2030-12-01" }),
+      makeNode("group", { node_type: "container", planned_start: window.start })
+    ];
+    const pathFor = vi.fn((node: PlanNode) => "Group / " + node.title);
+    const { container } = render(<PlanTimeline nodes={nodes} window={window} pathFor={pathFor} />);
+    const hints = [...container.querySelectorAll(".plan-path-hint")];
+    expect(hints.map(hint => hint.getAttribute("data-path"))).toEqual(["Group / a", "Group / b"]);
+    for (const hint of hints) {
+      expect(hint.getAttribute("aria-label")).toBe(hint.getAttribute("title"));
+      expect(hint.getAttribute("title")).toBe(hint.getAttribute("data-path"));
+    }
+    expect(pathFor).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps elapsed actions on their original timeline dates and editable", async () => {
     vi.setSystemTime(new Date("2026-10-24T04:00:00Z"));
     const nodes = [

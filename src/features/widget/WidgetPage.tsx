@@ -13,35 +13,45 @@ export function WidgetPage() {
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [windowError, setWindowError] = useState("");
+  const request = useRef<symbol | null>(null);
   const topRef = useRef(alwaysOnTop);
   topRef.current = alwaysOnTop;
 
   const reload = useCallback(async () => {
+    const current = Symbol();
+    request.current = current;
     try {
       const items = await scheduleService.listToday(todayKey());
+      if (current !== request.current) return;
       setSchedules(items);
       setError("");
     } catch (cause) {
-      setError(toErrorMessage(cause));
+      if (current === request.current) setError(toErrorMessage(cause));
     }
   }, []);
 
   useEffect(() => {
-    let cleanupState: () => void = () => {};
-    let cleanupEvents: () => void = () => {};
-    void windowService.restoreWidget().then((state) => {
+    let active = true;
+    const cleanups: (() => void)[] = [];
+    const track = (cleanup: () => void) => {
+      if (active) cleanups.push(cleanup);
+      else cleanup();
+    };
+    const report = (cause: unknown) => { if (active) setWindowError(toErrorMessage(cause)); };
+    void windowService.restoreWidget().then(async (state) => {
+      if (!active) return;
       setAlwaysOnTop(state.alwaysOnTop);
-      return windowService.watchWidgetState(() => topRef.current);
-    }).then((cleanup) => {
-      cleanupState = cleanup;
-    }).catch((cause) => setError(toErrorMessage(cause)));
-    void subscribeDataChanged(() => void reload()).then((cleanup) => {
-      cleanupEvents = cleanup;
-    });
+      track(await windowService.watchWidgetState(() => topRef.current, report));
+    }).catch(report);
+    void subscribeDataChanged(({ entity }) => {
+      if (active && entity !== "settings" && entity !== "folder") void reload();
+    }).then(track).catch(report);
     void reload();
     return () => {
-      cleanupState();
-      cleanupEvents();
+      active = false;
+      request.current = null;
+      for (const cleanup of cleanups) cleanup();
     };
   }, [reload]);
 
@@ -103,7 +113,7 @@ export function WidgetPage() {
           <button className="widget-icon" onClick={() => void windowService.hideWidget()} aria-label={t("隐藏")}>×</button>
         </div>
       </header>
-      {error && <div className="widget-error" role="alert">{t(error)}</div>}
+      {(error || windowError) && <div className="widget-error" role="alert">{t(error || windowError)}</div>}
       <main className="widget-list">
         {schedules.length === 0 && (
           <div className="widget-empty">

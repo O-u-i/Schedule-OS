@@ -1,4 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { subscribeDataChanged } from "../../infrastructure/events/dataChangeBus";
+import { windowService } from "../../infrastructure/platform/windowService";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../shared/i18n";
 import { WidgetPage } from "./WidgetPage";
@@ -11,7 +13,16 @@ vi.mock("../../infrastructure/platform/windowService", () => ({ windowService: {
 } }));
 
 describe("widget interface language", () => {
-  beforeEach(() => { localStorage.clear(); });
+  beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); });
+  it("releases a late subscription and does not start a position watcher after unmount", async () => {
+    const release = vi.fn();
+    vi.mocked(subscribeDataChanged).mockResolvedValueOnce(release);
+    const view = render(<WidgetPage />);
+    view.unmount();
+    await act(async () => {});
+    expect(release).toHaveBeenCalledOnce();
+    expect(windowService.watchWidgetState).not.toHaveBeenCalled();
+  });
   it("switches the whole empty widget without showing the other language", async () => {
     const { container } = render(<I18nProvider><WidgetPage /></I18nProvider>);
     await screen.findByText("今天没有安排");

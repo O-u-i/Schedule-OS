@@ -47,6 +47,7 @@ export function SchedulePage() {
   const [routineEvents, setRoutineEvents] = useState<RoutineEvent[]>([]);
   const [agendaDropDate, setAgendaDropDate] = useState("");
   const [editingAgenda, setEditingAgenda] = useState<RoutineEvent | null>(null);
+  const error = workspace.error || projectsState.error || foldersState.error || actionError || workspace.subscriptionError;
 
   const dropAgendaOnCalendar = async (event: ReactDragEvent<HTMLDivElement>, date: string) => {
     const item = readAgendaDrag(event.dataTransfer);
@@ -137,9 +138,9 @@ export function SchedulePage() {
         <span className="calendar-page-header__hint">{t("计划与实际，分开记录")}</span>
       </header>
 
-      {(workspace.error || projectsState.error || foldersState.error || actionError) && (
+      {error && (
         <div className="state-card state-card--error" role="alert">
-          {t(workspace.error || projectsState.error || foldersState.error || actionError)}
+          {t(error)}
           <button className="button button--ghost" onClick={() => { setActionError(""); void Promise.all([workspace.reload(), projectsState.reload(), foldersState.reload()]); }}>{t("重新读取")}</button>
         </div>
       )}

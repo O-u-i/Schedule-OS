@@ -81,33 +81,44 @@ export const windowService = {
     await windowStateRepository.save({ ...state, alwaysOnTop: value });
   },
 
-  async watchWidgetState(alwaysOnTop: () => boolean): Promise<() => void> {
+  async watchWidgetState(alwaysOnTop: () => boolean, report: (cause: unknown) => void): Promise<() => void> {
     const current = getCurrentWindow();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
     const save = () => {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(async () => {
-        const [position, size] = await Promise.all([
-          current.outerPosition(),
-          current.innerSize()
-        ]);
-        const scale = await current.scaleFactor();
-        await windowStateRepository.save({
-          label: "widget",
-          x: Math.round(position.x / scale),
-          y: Math.round(position.y / scale),
-          width: Math.round(size.width / scale),
-          height: Math.round(size.height / scale),
-          alwaysOnTop: alwaysOnTop()
-        });
-      }, 350);
+      timer = setTimeout(() => void persist().catch(report), 350);
+    };
+    const persist = async () => {
+      const [position, size] = await Promise.all([
+        current.outerPosition(),
+        current.innerSize()
+      ]);
+      const scale = await current.scaleFactor();
+      if (!active) return;
+      await windowStateRepository.save({
+        label: "widget",
+        x: Math.round(position.x / scale),
+        y: Math.round(position.y / scale),
+        width: Math.round(size.width / scale),
+        height: Math.round(size.height / scale),
+        alwaysOnTop: alwaysOnTop()
+      });
     };
     const unlistenMoved = await current.onMoved(save);
-    const unlistenResized = await current.onResized(save);
-    return () => {
+    let unlistenResized: (() => void) | undefined;
+    const stop = () => {
+      active = false;
       if (timer) clearTimeout(timer);
       unlistenMoved();
-      unlistenResized();
+      unlistenResized?.();
     };
+    try {
+      unlistenResized = await current.onResized(save);
+      return stop;
+    } catch (cause) {
+      stop();
+      throw cause;
+    }
   }
 };

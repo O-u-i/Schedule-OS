@@ -1,4 +1,6 @@
 import { projectRepository } from "../../infrastructure/database/projectRepository";
+import { progressHistoryRepository } from "../../infrastructure/database/progressHistoryRepository";
+export type { ProgressHistoryEntry } from "../../infrastructure/database/progressHistoryRepository";
 import { projectScheduleRepository } from "../../infrastructure/database/projectScheduleRepository";
 import { publishDataChanged } from "../../infrastructure/events/dataChangeBus";
 import { todayKey } from "../../shared/dates";
@@ -12,6 +14,7 @@ export const projectService = {
   },
   listArchived: projectRepository.listArchived,
   get: projectRepository.get,
+  listHistory: progressHistoryRepository.listForProject,
 
   async save(draft: ProjectDraft, id?: string): Promise<string> {
     const input = normalizeProjectDraft(draft);

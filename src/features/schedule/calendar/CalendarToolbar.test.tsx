@@ -17,6 +17,18 @@ async function chooseMonth(user: ReturnType<typeof userEvent.setup>, value: numb
 }
 const monthLabel = (month: number, locale = "zh-CN") => new Intl.DateTimeFormat(locale, { month: "long" }).format(new Date(2026, month - 1, 1));
 describe("direct calendar controls", () => {
+  it("reuses localized month labels when only the parent drag state changes", () => {
+    const actions = props();
+    const { rerender } = render(<CalendarToolbar {...actions} />);
+    const formats = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      rerender(<CalendarToolbar {...actions} onPrevious={vi.fn()} />);
+      expect(formats).not.toHaveBeenCalled();
+    } finally {
+      formats.mockRestore();
+    }
+    expect(screen.getByRole("combobox", { name: "月份" })).toHaveTextContent(monthLabel(10));
+  });
   it("accepts a keyboard year then a month without repeated navigation", async () => {
     const actions = props(); render(<CalendarToolbar {...actions} />);
     const user = userEvent.setup();

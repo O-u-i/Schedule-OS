@@ -4,10 +4,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RoutineAgendaPanel } from "./RoutineAgendaPanel";
 import { getDatabase } from "../../infrastructure/database/client";
 import type { RoutineEvent } from "./agendaService";
-import { emit } from "@tauri-apps/api/event";
+import { emitTo } from "@tauri-apps/api/event";
 
 vi.mock("../../infrastructure/database/client", () => ({ getDatabase: vi.fn() }));
-vi.mock("@tauri-apps/api/event", () => ({ emit: vi.fn(async () => undefined) }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }));
+vi.mock("@tauri-apps/api/event", () => ({ emitTo: vi.fn(async () => undefined) }));
 const events: RoutineEvent[] = [];
 const db = {
   select: vi.fn(async (sql: string) => sql.includes("status = 'scheduled'") ? events : []),
@@ -47,7 +48,7 @@ it("creates a dated half-hour event with no invented start time and reopens its 
 });
 
 it("does not offer a duplicate save when the native notification fails after persistence", async () => {
-  vi.mocked(emit).mockRejectedValueOnce(new Error("notification unavailable"));
+  vi.mocked(emitTo).mockRejectedValueOnce(new Error("notification unavailable"));
   const user = userEvent.setup();
   render(<RoutineAgendaPanel startDate="2026-10-26" endDate="2026-11-01" selectedDate="2026-10-27" />);
   await user.click(screen.getByRole("button", { name: "安排临时日程" }));

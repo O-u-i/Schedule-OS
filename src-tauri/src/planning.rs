@@ -107,28 +107,6 @@ fn legacy_import_metadata(raw: &str) -> Option<Map<String, Value>> {
     metadata.insert("legacy_raw".into(), json!(raw));
     Some(metadata)
 }
-pub fn backup_before_migration(app: &AppHandle) -> Result<(), String> {
-    let config = app.path().app_config_dir().map_err(err)?;
-    backup_v10_database(
-        &config.join(super::DATABASE_FILE),
-        &config.join("personal-schedule-os.pre-v11.sqlite3"),
-    )
-}
-fn backup_v10_database(database: &Path, backup: &Path) -> Result<(), String> {
-    if !database.is_file() || backup.exists() {
-        return Ok(());
-    }
-    let db = open_db(database, true)?;
-    let version: i64 = db
-        .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .map_err(err)?;
-    if version < 11 {
-        // VACUUM INTO includes committed WAL content; copying the main file alone does not.
-        db.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])
-            .map_err(|e| format!("创建 v11 一致安全副本失败：{e}"))?;
-    }
-    Ok(())
-}
 fn rows(db: &Connection, sql: &str, args: &[&dyn rusqlite::ToSql]) -> Result<Vec<Value>, String> {
     let mut s = db.prepare(sql).map_err(err)?;
     let names = s
@@ -854,6 +832,7 @@ fn check_base(db: &Connection, p: &PlanPackage, canonical: &str) -> Result<bool,
     }
     Ok(false)
 }
+#[cfg(test)]
 fn simulate(
     db: &mut Connection,
     p: &PlanPackage,

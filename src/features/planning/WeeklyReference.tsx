@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
 import { addDays, parseLocalDate, toLocalDateKey, todayKey } from "../../shared/dates";
 import { useI18n } from "../../shared/i18n";
 import { buildLegacyReferenceWeek, buildReferenceWeek, copyLegacyReferenceBlocks, referenceClock, type ReferenceBlock, type ReferencePeriod } from "./weeklyReferenceDomain";
@@ -56,7 +55,7 @@ export function WeeklyReference({ snapshot, today = todayKey() }: { snapshot: Pi
     return locale === "en" && translated === source && Object.hasOwn(weeklyEnglish, source) ? weeklyEnglish[source] : translated;
   };
   const [anchor, setAnchor] = useState(() => agendaLocation(today).date);
-  const desktop = isTauri();
+  const desktop = weeklyReferenceService.usesDatabase();
   const [saved, setSaved] = useState(() => desktop
     ? { blocks: null, legacy: null, warning: "", revision: null }
     : weeklyReferenceService.readLocal());

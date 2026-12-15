@@ -20,7 +20,7 @@ Schedule OS is a Windows desktop app for personal planning. Break a long project
 
 Open [GitHub Releases](https://github.com/O-u-i/Schedule-OS/releases/latest). Under `Assets`, download the Windows installer ending in `_x64-setup.exe`.
 
-This guide covers **2.7.0**. The app defaults to Simplified Chinese; you can switch to English in Settings.
+This guide covers **2.7.1**. The app defaults to Simplified Chinese; you can switch to English in Settings.
 
 ## Start with one project
 
@@ -45,6 +45,7 @@ If you keep plans in Markdown, open **Goal outline** and choose a local `index.m
 The app stores adopted plans, schedules, and actual records in local SQLite. There is no cloud sync, team collaboration, or built-in planning model.
 
 - Open **Data migration & restore** in **Settings** to export or restore a ZIP. It contains projects and work tree canvases, calendar and actual records, weekly routine templates, and reference outline and timeline snapshots with review marks. The reference snapshots are available immediately after restore. To resume live refreshes on another computer, bring the original Markdown and reference schedule files and select the outline again.
+- New ZIP exports omit local folder bindings and Dot permissions. Reconfigure these after restoring. Backups are not encrypted; keep them private. Earlier exports are unchanged.
 - To exchange plans, open **Exchange with Athena** in **Settings**, select a local directory outside Git worktrees, and export `snapshot.json`. An external planner can use it to prepare a `*.plan.json` package. Review the changes in the app and confirm before they are written to the database. If the database changed in the meantime, export a fresh snapshot and preview a new package. See the [plan exchange protocol](docs/planning-bridge.md).
 
 Keep real plans, health information, databases, exchange files, and backups outside Git worktrees. Don't attach them to issue reports.

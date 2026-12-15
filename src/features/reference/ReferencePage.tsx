@@ -1,23 +1,17 @@
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { PeekRating } from "../../shared/components/PeekRating";
 import { useI18n } from "../../shared/i18n";
 import { toErrorMessage } from "../../shared/errors";
 import { inclusiveLastDay, useTimelineDay } from "../timeline/timelineDates";
 import { WorkspaceIcon } from "../worktree/components/WorkspaceIcon";
-import { referenceService } from "./referenceService";
+import { referenceService, readMarks, saveMarks, type Mark, type Marks, type ReviewState } from "./referenceService";
 import type { ReferenceOutlineDocument, ReferenceProject, ReferenceResponse, ReferenceScheduleItem, ReferenceSchedulePackage, ReferenceStage, ReferenceTheme } from "./types";
 import "./reference.css";
 
 type View = "outline" | "timeline" | "focus";
-type ReviewState = "unseen" | "reviewed" | "revisit";
-type Mark = { review: ReviewState; rating: number };
-type Marks = Record<string, Mark>;
 interface OverviewState { search: string; showArchived: boolean; scrollY: number; restore: boolean }
 const OVERVIEW_KEY = "scheduleos.reference-overview.v1";
-const MARKS_KEY = "scheduleos.reference-marks.v1";
 const COLORS = ["#347765", "#3f6d9d", "#b15c49", "#8a6742", "#825d83", "#477a80"];
 
 const words = {
@@ -43,18 +37,6 @@ function readOverview(): OverviewState {
 function saveOverview(value: OverviewState) {
   try { sessionStorage.setItem(OVERVIEW_KEY, JSON.stringify(value)); } catch { /* Browsing remains available without storage. */ }
 }
-function readMarks(sourceId: string | null): Marks {
-  if (!sourceId || !/^[a-f0-9]{64}$/.test(sourceId)) return {};
-  try {
-    const data: unknown = JSON.parse(localStorage.getItem(`${MARKS_KEY}.${sourceId}`) ?? "{}");
-    if (!data || typeof data !== "object" || Array.isArray(data)) return {};
-    return Object.fromEntries(Object.entries(data).flatMap(([key, value]) => {
-      if (!value || typeof value !== "object" || Array.isArray(value)) return [];
-      const item = value as Partial<Mark>;
-      return ["unseen", "reviewed", "revisit"].includes(String(item.review)) && typeof item.rating === "number" && Number.isInteger(item.rating) && item.rating >= 0 && item.rating <= 5 ? [[key, item as Mark]] : [];
-    }));
-  } catch { return {}; }
-}
 function themeColor(theme: ReferenceTheme): CSSProperties {
   const hash = Array.from(theme.id).reduce((value, character) => ((value * 31) + character.charCodeAt(0)) >>> 0, 0);
   return { "--reference-color": /^#[0-9a-f]{6}$/i.test(theme.color ?? "") ? theme.color : COLORS[hash % COLORS.length] } as CSSProperties;
@@ -64,12 +46,14 @@ function matchStage(stage: ReferenceStage, query: string) { return searchable([s
 function matchProject(project: ReferenceProject, query: string, showArchived: boolean) { return searchable([project.title, project.outcome, project.time, project.description, project.content].join(" "), query) || project.stages.some(stage => (showArchived || !stage.archived) && matchStage(stage, query)); }
 function matchTheme(theme: ReferenceTheme, query: string, showArchived: boolean) { return searchable([theme.title, theme.outcome, theme.time, theme.description, theme.content].join(" "), query) || theme.projects.some(project => (showArchived || !project.archived) && matchProject(project, query, showArchived)); }
 
+const ReferenceMarkdown = lazy(() => import("./ReferenceMarkdown"));
+
 function MarkdownText({ children }: { children: string }) {
+  const { t } = useI18n();
   if (!children.trim()) return null;
-  return <div className="reference-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{
-    a: ({ children, href }) => <span>{children}{href && <small> ({href})</small>}</span>,
-    img: ({ alt }) => <span>{alt ?? ""}</span>
-  }}>{children}</ReactMarkdown></div>;
+  return <Suspense fallback={<span>{t("正在加载…")}</span>}>
+    <ReferenceMarkdown>{children}</ReferenceMarkdown>
+  </Suspense>;
 }
 
 function ReviewControls({ id, name, labels, marks, onMark, rating = false }: { id: string; name: string; labels: Labels; marks: Marks; onMark: (id: string, mark: Mark) => void; rating?: boolean }) {
@@ -95,12 +79,14 @@ function StageDetails({ stage, labels }: { stage: ReferenceStage; labels: Labels
 }
 
 function StageRow({ stage, labels, query = "", prefix, time, marks, onMark }: { stage: ReferenceStage; labels: Labels; query?: string; prefix?: string; time?: string; marks?: Marks; onMark?: (id: string, mark: Mark) => void }) {
-  const [expanded, setExpanded] = useState(Boolean(query && matchStage(stage, query)));
+  // Timeline/focus details are inert until first opened. Keep them mounted for the closing animation.
+  const [open, setExpanded] = useState<boolean | null>(() => prefix ? null : Boolean(query && matchStage(stage, query)));
+  const expanded = open === true;
   const [panel, setPanel] = useState<"notes" | "review" | null>(null);
   const id = useId();
   const notes = stage.content || stage.description;
   const date = time ?? stage.time;
-  return <div className="reference-stage" data-stage-id={stage.id}><div className="reference-stage__heading"><WorkspaceIcon name="file" className="reference-stage__icon" /><div className="reference-stage__main">{prefix && <span className="reference-stage__path">{prefix}</span>}<h3><button type="button" className="reference-stage__button" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}><span>{stage.title}</span><WorkspaceIcon name="chevron" className="reference-stage__chevron" /></button></h3>{stage.outcome && <p className="reference-stage__outcome">{stage.outcome}</p>}<p className="reference-stage__time"><span>{labels.period}</span>{date || labels.unscheduled}{stage.archived && <small>{labels.archived}</small>}</p></div>{marks && onMark && <MoreActions name={stage.title} labels={labels} onSelect={setPanel} hasNotes={Boolean(notes)} hasReview />}</div><div id={id} className="reference-stage__expansion" data-open={expanded} aria-hidden={!expanded} inert={!expanded}><div><StageDetails stage={stage} labels={labels} /></div></div><AuxiliaryPanel panel={panel} name={stage.title} labels={labels} onClose={() => setPanel(null)}>{panel === "notes" ? <MarkdownText>{stage.content || stage.description}</MarkdownText> : marks && onMark ? <ReviewControls id={`stage:${stage.id}`} name={stage.title} labels={labels} marks={marks} onMark={onMark} /> : null}</AuxiliaryPanel></div>;
+  return <div className="reference-stage" data-stage-id={stage.id}><div className="reference-stage__heading"><WorkspaceIcon name="file" className="reference-stage__icon" /><div className="reference-stage__main">{prefix && <span className="reference-stage__path">{prefix}</span>}<h3><button type="button" className="reference-stage__button" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}><span>{stage.title}</span><WorkspaceIcon name="chevron" className="reference-stage__chevron" /></button></h3>{stage.outcome && <p className="reference-stage__outcome">{stage.outcome}</p>}<p className="reference-stage__time"><span>{labels.period}</span>{date || labels.unscheduled}{stage.archived && <small>{labels.archived}</small>}</p></div>{marks && onMark && <MoreActions name={stage.title} labels={labels} onSelect={setPanel} hasNotes={Boolean(notes)} hasReview />}</div><div id={id} className="reference-stage__expansion" data-open={expanded} aria-hidden={!expanded} inert={!expanded}><div>{open !== null && <StageDetails stage={stage} labels={labels} />}</div></div><AuxiliaryPanel panel={panel} name={stage.title} labels={labels} onClose={() => setPanel(null)}>{panel === "notes" ? <MarkdownText>{stage.content || stage.description}</MarkdownText> : marks && onMark ? <ReviewControls id={`stage:${stage.id}`} name={stage.title} labels={labels} marks={marks} onMark={onMark} /> : null}</AuxiliaryPanel></div>;
 }
 
 function ProjectSection({ project, labels, showArchived, query, marks, onMark }: { project: ReferenceProject; labels: Labels; showArchived: boolean; query: string; marks: Marks; onMark: (id: string, mark: Mark) => void }) {
@@ -209,29 +195,25 @@ export function ReferencePage({ view }: { view: View }) {
   const query = (location.state as { query?: string } | null)?.query ?? "";
 
   const apply = useCallback((result: ReferenceResponse) => {
+    // A lock/read failure contains no state. Keep the current view with its
+    // warning, but never carry items across a successful unbind/source switch.
+    if (result.error && !result.source_id && !result.document && !result.schedule) return;
     if (result.source_id !== sourceIdRef.current) setMarks(readMarks(result.source_id));
     sourceIdRef.current = result.source_id;
     setSourceId(result.source_id);
     setSnapshotOnly(result.snapshot_only === true);
-    if (result.document) setDocument(result.document);
-    if (result.schedule) setSchedule(result.schedule);
+    setDocument(result.document);
+    setSchedule(result.schedule);
   }, []);
   const load = useCallback(async (refresh = false) => {
     const current = ++sequence.current;
     setLoading(true);
     try {
-      const outline = await (refresh ? referenceService.refresh() : referenceService.read());
+      const result = await (view !== "outline" ? referenceService.readWorkspace()
+        : refresh ? referenceService.refresh() : referenceService.read());
       if (current !== sequence.current) return;
-      apply(outline);
-      setError(outline.error ?? "");
-      const calendar = view === "outline" ? null : await referenceService.readSchedule();
-      if (current !== sequence.current) return;
-      if (calendar) {
-        // A successfully absent schedule must clear an older in-memory package.
-        if (!calendar.error) setSchedule(calendar.schedule);
-        else apply(calendar);
-      }
-      setError([outline.error, calendar?.error].filter(Boolean).join("\n"));
+      apply(result);
+      setError(result.error ?? "");
     } catch (cause) {
       if (current === sequence.current) setError(toErrorMessage(cause));
     } finally {
@@ -258,11 +240,10 @@ export function ReferencePage({ view }: { view: View }) {
       if (current !== sequence.current || !result) return;
       apply(result);
       setError(result.error ?? "");
-      if (!result.error && result.document) setSchedule(null);
       if (!result.error && view !== "outline") {
         const calendar = await referenceService.readSchedule();
         if (current !== sequence.current) return;
-        setSchedule(calendar.schedule);
+        apply(calendar);
         setError(calendar.error ?? "");
       }
     } catch (cause) { if (current === sequence.current) setError(toErrorMessage(cause)); }
@@ -272,7 +253,7 @@ export function ReferencePage({ view }: { view: View }) {
     if (!sourceId) return;
     const next = { ...marks, [id]: mark };
     setMarks(next);
-    try { localStorage.setItem(`${MARKS_KEY}.${sourceId}`, JSON.stringify(next)); }
+    try { saveMarks(sourceId, next); }
     catch { setError(labels.marksError); }
   };
   const theme = themeId ? document?.themes.find(item => item.id === themeId) : undefined;

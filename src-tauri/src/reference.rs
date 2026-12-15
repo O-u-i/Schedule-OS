@@ -19,14 +19,14 @@ const STATE_FILE: &str = "reference-state.json";
 const SCHEDULE_FILE: &str = "reference-schedule.json";
 static REFERENCE_LOCK: Mutex<()> = Mutex::new(());
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Outline {
     version: String,
     generated_at: String,
     themes: Vec<Theme>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Theme {
     id: String,
     title: String,
@@ -42,7 +42,7 @@ struct Theme {
     projects: Vec<Project>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Project {
     id: String,
     title: String,
@@ -57,7 +57,7 @@ struct Project {
     stages: Vec<Stage>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Stage {
     id: String,
     title: String,
@@ -72,7 +72,7 @@ struct Stage {
     actions: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct ScheduleItem {
     id: String,
     theme_id: String,
@@ -82,7 +82,7 @@ struct ScheduleItem {
     end: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct ReferenceSchedule {
     version: u32,
     outline_version: String,
@@ -620,12 +620,16 @@ pub(crate) struct DotReference {
 }
 
 fn live_schedule(index: &Path) -> Result<Option<ReferenceSchedule>, String> {
-    let path = index.parent().ok_or("大纲入口缺少目录。")?.join(SCHEDULE_FILE);
+    let parent = index.parent().ok_or("大纲入口缺少目录。")?;
+    validate_local_path(parent)?;
+    let path = parent.join(SCHEDULE_FILE);
     match fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        // A disconnected source is not an explicit removal of the schedule.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && parent.is_dir() => Ok(None),
         Err(e) => Err(error(e)),
         Ok(_) => {
-            let input = serde_json::from_slice(&read_file(&path, MAX_FILE_BYTES)?).map_err(error)?;
+            let input = serde_json::from_slice(&read_file(&path, MAX_FILE_BYTES)?)
+                .map_err(|e| error(format!("参考排期格式无效：{e}")))?;
             validate_schedule(&input)?;
             Ok(Some(input))
         }
@@ -842,12 +846,18 @@ fn open_reference_db(config: &Path, flags: OpenFlags) -> Result<Option<Connectio
 }
 
 fn read_state(config: &Path) -> Result<ReferenceState, String> {
+    load_state(config).map(|(state, _)| state)
+}
+
+// The first successful refresh after a v16 upgrade still migrates the legacy cache.
+fn load_state(config: &Path) -> Result<(ReferenceState, bool), String> {
     if let Some(db) = open_reference_db(config, OpenFlags::SQLITE_OPEN_READ_ONLY)? {
         if let Some(state) = read_db_state(&db)? {
-            return Ok(state);
+            return Ok((state, false));
         }
+        return Ok((read_legacy_state(config)?, true));
     }
-    read_legacy_state(config)
+    Ok((read_legacy_state(config)?, false))
 }
 
 fn write_state(config: &Path, state: &ReferenceState) -> Result<(), String> {
@@ -863,19 +873,21 @@ fn unlink_source(state: &mut ReferenceState) {
     }
 }
 
-pub(crate) fn prepare_export(config: &Path, copy: &Path) -> Result<(), String> {
-    let mut state = read_state(config)?;
+pub(crate) fn prepare_export(config: &Path, copy: &Connection) -> Result<(), String> {
+    let mut state = match read_db_state(copy)? {
+        Some(state) => state,
+        None => read_legacy_state(config)?,
+    };
     if let Some(index) = &state.source {
         if let Ok(document) = compile(index) {
             state.document = Some(document);
-            if let Ok(schedule) = live_schedule(index) {
-                state.schedule = schedule;
-            }
+        }
+        if let Ok(schedule) = live_schedule(index) {
+            state.schedule = schedule;
         }
     }
     unlink_source(&mut state);
-    let db = Connection::open_with_flags(copy, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(error)?;
-    write_db_state(&db, &state)
+    write_db_state(copy, &state)
 }
 
 pub(crate) fn prepare_import(config: &Path, staged: &Path, source_version: u64) -> Result<(), String> {
@@ -894,8 +906,55 @@ pub(crate) fn prepare_import(config: &Path, staged: &Path, source_version: u64) 
     }
 }
 
+// A workspace refresh reads both inputs under the same lock. Absence is a
+// successful removal; a failed input retains only its own last-good value.
+fn refresh_state(
+    config: &Path,
+    state: &mut ReferenceState,
+    action: &str,
+    needs_import: bool,
+) -> Result<(), String> {
+    let Some(path) = state.source.as_deref() else { return Ok(()); };
+    let mut errors = Vec::new();
+    let mut next = ReferenceState {
+        source: state.source.clone(),
+        source_id: state.source_id.clone(),
+        ..Default::default()
+    };
+    if action != "read_schedule" {
+        match compile(path) {
+            Ok(document) => next.document = Some(document),
+            Err(message) => errors.push(message),
+        }
+    }
+    let schedule = if matches!(action, "read_schedule" | "read_workspace") {
+        match live_schedule(path) {
+            Ok(value) => Some(value),
+            Err(message) => { errors.push(message); None }
+        }
+    } else {
+        None
+    };
+    // Compilation timestamps change even if the input and the parsed result did not.
+    let document_changed = next.document.as_ref().is_some_and(|doc| {
+        state.document.as_ref().is_none_or(|old| doc.version != old.version || doc.themes != old.themes)
+    });
+    let schedule_changed = schedule.as_ref().is_some_and(|value| *value != state.schedule);
+    if document_changed || schedule_changed || (needs_import && next.document.is_some()) {
+        if !document_changed {
+            next.document = state.document.clone();
+        }
+        next.schedule = schedule.unwrap_or_else(|| state.schedule.clone());
+        match write_state(config, &next) {
+            Ok(()) => *state = next,
+            Err(message) => errors.push(message),
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
+}
+
 fn execute(config: &Path, request: ReferenceRequest) -> ReferenceResponse {
-    let mut state = match read_state(config) {
+    let (mut state, needs_import) = match load_state(config) {
         Ok(state) => state,
         Err(error) => {
             return ReferenceResponse {
@@ -907,56 +966,24 @@ fn execute(config: &Path, request: ReferenceRequest) -> ReferenceResponse {
             }
         }
     };
-    let mut next = state.clone();
     let result = match request.action.as_str() {
         "bind" => (|| {
             let path = request.path.ok_or("请选择大纲入口文件。")?;
             let document = compile(&path)?;
             let path = fs::canonicalize(path).map_err(error)?;
-            next.source_id = Some(source_id(&path));
-            next.source = Some(path);
-            next.document = Some(document);
-            next.schedule = None;
-            write_state(config, &next)
-        })(),
-        "read" | "refresh" => (|| {
-            let Some(path) = state.source.as_ref() else { return Ok(()); };
-            let document = compile(path)?;
-            next.document = Some(document);
-            write_state(config, &next)
-        })(),
-        "read_schedule" => (|| {
-            let Some(index) = state.source.as_ref() else {
-                return Ok(());
+            let next = ReferenceState {
+                source_id: Some(source_id(&path)), source: Some(path),
+                document: Some(document), schedule: None,
             };
-            let path = index
-                .parent()
-                .ok_or("大纲入口缺少目录。")?
-                .join(SCHEDULE_FILE);
-            match fs::symlink_metadata(&path) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    next.schedule = None;
-                    return if state.schedule.is_some() {
-                        write_state(config, &next)
-                    } else {
-                        Ok(())
-                    };
-                }
-                Err(e) => return Err(error(e)),
-                Ok(_) => {}
-            }
-            let bytes = read_file(&path, MAX_FILE_BYTES)?;
-            let schedule: ReferenceSchedule = serde_json::from_slice(&bytes)
-                .map_err(|e| error(format!("参考排期格式无效：{e}")))?;
-            validate_schedule(&schedule)?;
-            next.schedule = Some(schedule);
-            write_state(config, &next)
+            write_state(config, &next)?;
+            state = next;
+            Ok(())
         })(),
+        "read" | "refresh" | "read_schedule" | "read_workspace" => {
+            refresh_state(config, &mut state, &request.action, needs_import)
+        }
         _ => Err("不支持的参考资料操作。".into()),
     };
-    if result.is_ok() {
-        state = next;
-    }
     let source_id = state
         .source_id
         .or_else(|| state.source.as_ref().map(|p| source_id(p)));
@@ -1128,6 +1155,90 @@ mod tests {
         assert!(index_links("[[same.md]]\n[[same.md]]\n").is_err());
         assert!(heading(&format!("Title {{#{}}}", "x".repeat(81)), true).is_err());
         assert!(parse_theme("# Missing id\n", "missing.md").is_err());
+    }
+
+    #[test]
+    fn a_missing_source_folder_is_not_a_deleted_schedule() {
+        let root = fixture();
+        assert!(live_schedule(&root.join("unavailable").join("index.md")).is_err());
+        assert!(live_schedule(&root.join("index.md")).unwrap().is_none());
+    }
+
+    #[test]
+    fn portable_snapshot_refreshes_schedule_independently_of_outline_errors() {
+        let root = fixture();
+        let index = root.join("index.md");
+        fs::write(&index, "[[study.md]]\n").unwrap();
+        fs::write(root.join("study.md"), STUDY).unwrap();
+        let outline = compile(&index).unwrap();
+        let copy = Connection::open_in_memory().unwrap();
+        copy.execute_batch(include_str!("../migrations/0016_portable_reference.sql")).unwrap();
+        let cached = ReferenceState {
+            source: Some(index), source_id: None, document: Some(outline.clone()),
+            schedule: Some(ReferenceSchedule {
+                version: 1, outline_version: outline.version.clone(),
+                generated_at: "2026-10-29T10:00:00Z".into(), outline, items: vec![], focus: vec![],
+            }),
+        };
+        fs::write(root.join("study.md"), "# Broken title\n").unwrap();
+        write_db_state(&copy, &cached).unwrap();
+        prepare_export(&root, &copy).unwrap();
+        let result = read_db_state(&copy).unwrap().unwrap();
+        assert!(result.source.is_none() && result.document.is_some());
+        assert!(result.schedule.is_none(), "explicit removal must not resurrect the cache");
+        write_db_state(&copy, &cached).unwrap();
+        fs::write(root.join(SCHEDULE_FILE), "bad json").unwrap();
+        prepare_export(&root, &copy).unwrap();
+        assert!(read_db_state(&copy).unwrap().unwrap().schedule.is_some());
+    }
+
+    #[test]
+    fn workspace_refresh_updates_both_sources_once_and_skips_unchanged_writes() {
+        let root = fixture();
+        let db = Connection::open(root.join(super::super::DATABASE_FILE)).unwrap();
+        db.execute_batch(include_str!("../migrations/0016_portable_reference.sql")).unwrap();
+        db.execute_batch("CREATE TABLE writes(dummy INTEGER);
+            CREATE TRIGGER count_updates AFTER UPDATE ON reference_state BEGIN
+            INSERT INTO writes VALUES(1); END;").unwrap();
+        let writes = || db.query_row("SELECT count(*) FROM writes", [], |row| row.get::<_, i64>(0)).unwrap();
+        let index = root.join("index.md");
+        let source = root.join("study.md");
+        fs::write(&index, "[[study.md]]\n").unwrap();
+        fs::write(&source, STUDY).unwrap();
+        bind_for_test(&root, &index).unwrap();
+        fs::write(&source, format!("{STUDY}\nNew material.")).unwrap();
+        let outline = compile(&index).unwrap();
+        let schedule = ReferenceSchedule {
+            version: 1, outline_version: outline.version.clone(),
+            generated_at: "2026-10-29T10:00:00Z".into(), outline, items: vec![], focus: vec![],
+        };
+        write_json(&root.join(SCHEDULE_FILE), &schedule, false).unwrap();
+        let read = || execute(&root, ReferenceRequest { action: "read_workspace".into(), path: None });
+        let result = read();
+        assert!(result.error.is_none(), "{:?}", result.error);
+        assert_eq!(result.document.unwrap().version, schedule.outline_version);
+        assert!(result.schedule.is_some());
+        assert_eq!(writes(), 1);
+        // Do not depend on both calls landing within one tick of the clock.
+        db.execute_batch("UPDATE reference_state SET state_json =
+            json_set(state_json,'$.document.generated_at','2020-01-01T00:00:00Z');").unwrap();
+        let previous = writes();
+        assert!(read().error.is_none());
+        assert_eq!(writes(), previous);
+
+        fs::write(root.join(SCHEDULE_FILE), "bad json").unwrap();
+        fs::write(&source, STUDY).unwrap();
+        let partial = read();
+        assert!(partial.error.is_some());
+        assert_ne!(partial.document.unwrap().version, schedule.outline_version);
+        assert!(partial.schedule.is_some(), "retain good cached schedule on parse failure");
+        fs::write(&source, "# Broken title\n").unwrap();
+        fs::remove_file(root.join(SCHEDULE_FILE)).unwrap();
+        let missing = read();
+        assert!(missing.error.is_some());
+        assert!(missing.document.is_some());
+        assert!(missing.schedule.is_none(), "absence clears a schedule even when outline refresh fails");
+        assert!(read_state(&root).unwrap().schedule.is_none());
     }
 
     #[test]

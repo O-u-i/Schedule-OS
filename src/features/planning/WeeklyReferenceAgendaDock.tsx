@@ -1,3 +1,4 @@
+import { hasDesktopBridge } from "../../infrastructure/platform/runtime";
 import { useEffect, useState, type FormEvent } from "react";
 import { todayKey } from "../../shared/dates";
 import { useI18n } from "../../shared/i18n";
@@ -21,7 +22,7 @@ export function WeeklyReferenceAgendaDock({ startDate, endDate, selectedDate, on
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
   const [message, setMessage] = useState("");
-  const native = "__TAURI_INTERNALS__" in window;
+  const native = hasDesktopBridge();
 
   useEffect(() => {
     if (!native) return;

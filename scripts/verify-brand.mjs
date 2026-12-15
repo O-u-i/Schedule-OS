@@ -4,10 +4,10 @@ import console from 'node:console';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { URL } from 'node:url';
+import { approvedSvgHash } from './approved-public-assets.mjs';
 
 const root = new URL('../', import.meta.url);
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const approvedSvgHash = 'c78a2db5f89e9bd9e55c44f28d87aed251cc8769478ef12a74544381f565741b';
 const original = await readFile(new URL('public/logo.svg', root));
 assert.equal(sha256(original), approvedSvgHash, 'Use the user-supplied SVG byte-for-byte; do not trace, simplify or resample it.');
 

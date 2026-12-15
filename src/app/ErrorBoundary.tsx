@@ -1,4 +1,4 @@
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, type ReactNode } from "react";
 import { useI18n } from "../shared/i18n";
 
 interface State {
@@ -12,8 +12,8 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
     return { failed: true };
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error("Uncaught application error", error, info);
+  componentDidCatch() {
+    console.error("Uncaught application render error");
   }
 
   render() {

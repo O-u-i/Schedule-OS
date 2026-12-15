@@ -1,6 +1,17 @@
 # Changelog
 
-## 2.7.0 - Unreleased
+## 2.7.1 - 2026-12-15
+
+### Fixed
+- Load navigation, theme and accessibility styles at startup, independent of the first page opened. Load the canvas stylesheet for both project and folder views.
+- Keep the last available reference schedule when its source directory is temporarily unavailable. Clear a confirmed removal on both refresh and export.
+- Reject invalid restored workspaces before switching away from the current database. Include committed WAL data in pre-migration backups without overwriting existing checkpoints.
+
+### Changed
+- Load secondary views and expanded Markdown notes on demand. Reduce duplicate calendar refreshes and repeated lookups on long timelines.
+- Exclude local exchange paths, reference bindings, Dot permissions and local write receipts from new portable backups. Backups remain unencrypted and existing exports are unchanged.
+
+## 2.7.0 - 2026-12-10
 
 - Add opt-in live Dot reads of the calendar, one-time events, goal outline and workspace plans; keep top-level source selection separate from nested actions.
 - Allow authorized one-time additions through a revision-bound local command; fill only an empty day with a matching dated plan and never replace an existing calendar item.

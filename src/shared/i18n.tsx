@@ -47,7 +47,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.lang = locale;
     // A menu failure must not discard an editor or prevent changing React UI.
-    void syncNativeLocale(locale).catch((error: unknown) => console.warn("Native interface language synchronization failed", error));
+    void syncNativeLocale(locale).catch(() => console.warn("Native interface language synchronization failed"));
   }, [locale]);
   useEffect(() => {
     const sync = (event: StorageEvent) => { if (event.key === "scheduleos.locale") updateLocale(event.newValue === "en" ? "en" : "zh-CN"); };

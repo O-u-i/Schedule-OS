@@ -1,5 +1,5 @@
 import { useI18n } from "../shared/i18n";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { autostartService } from "../infrastructure/platform/autostartService";
 import { windowService } from "../infrastructure/platform/windowService";
@@ -65,7 +65,9 @@ export function AppShell() {
           <div className="startup-warning" role="alert">
             {t(startupError)} {t("可稍后在设置中重试。")}</div>
         )}
-        <Outlet />
+        <Suspense fallback={<div className="state-card" role="status">{t("正在加载…")}</div>}>
+          <Outlet />
+        </Suspense>
       </main>
     </div>
   );

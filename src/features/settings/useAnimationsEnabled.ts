@@ -6,22 +6,24 @@ export function useAnimationsEnabled(): boolean {
   const [enabled, setEnabled] = useState(true);
 
   useEffect(() => {
+    let active = true;
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const load = () =>
       settingsService
         .getAnimationsEnabled()
-        .then((value) => setEnabled(value && !reduceMotion.matches))
-        .catch(() => setEnabled(!reduceMotion.matches));
+        .then((value) => { if (active) setEnabled(value && !reduceMotion.matches); })
+        .catch(() => { if (active) setEnabled(!reduceMotion.matches); });
     void load();
     const onMotionChange = () => void load();
     reduceMotion.addEventListener("change", onMotionChange);
     let unlisten: () => void = () => {};
     void subscribeDataChanged((payload) => {
-      if (payload.entity === "settings") void load();
+      if (active && payload.entity === "settings") void load();
     }).then((cleanup) => {
-      unlisten = cleanup;
-    });
+      if (active) unlisten = cleanup; else cleanup();
+    }).catch(() => { if (active) setEnabled(false); });
     return () => {
+      active = false;
       reduceMotion.removeEventListener("change", onMotionChange);
       unlisten();
     };

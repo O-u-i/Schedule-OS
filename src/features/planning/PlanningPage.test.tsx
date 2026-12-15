@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlanningPage } from "./PlanningPage";
 import { PlanDataSettings } from "./PlanDataSettings";
 import { planService } from "./planService";
+import { folderService } from "../worktree/folderService";
 import type { PlanNode, PlanSnapshot } from "./types";
 import { I18nProvider } from "../../shared/i18n";
 import { todayKey } from "../../shared/dates";
@@ -13,7 +14,7 @@ const folderCatalogMock = vi.hoisted(() => ({ value: { folders: [] as { id: stri
 const workTreeMock = vi.hoisted(() => ({ load: vi.fn(), updateNode: vi.fn() }));
 vi.mock("./planService", () => ({ planService: { read: vi.fn(), version: vi.fn(), listPackages: vi.fn(), previewFile: vi.fn(), previewManual: vi.fn(), apply: vi.fn(), configureExchange: vi.fn(), exportSnapshot: vi.fn() } }));
 vi.mock("../../infrastructure/events/dataChangeBus", () => ({ subscribeDataChanged: vi.fn(async () => vi.fn()) }));
-vi.mock("../worktree/useProjectFolders", () => ({ useProjectFolders: () => ({ catalog: folderCatalogMock.value, graphs: {}, loading: false, error: "", reload: vi.fn() }) }));
+vi.mock("../worktree/folderService", () => ({ folderService: { getCatalog: vi.fn(async () => folderCatalogMock.value), load: vi.fn(async () => ({})) } }));
 vi.mock("../worktree/workTreeService", () => ({ workTreeService: workTreeMock }));
 const initial: PlanSnapshot = { master_id: "synthetic-master", revision: 4, exported_at: "2026-10-19", exchange_directory: "C:/synthetic-exchange", snapshot_stale: false, goals: [], projects: [], nodes: [], commitments: [], budgets: [], constraints: [], evidence: [] };
 const preview = { preview_token: "bound-token", package_id: "package", summary: "合成验收目标", base_revision: 4, current_revision: 4, already_applied: false, changes: [{ entity: "goal" as const, action: "upsert", id: "g", label: "合成验收目标" }], risks: ["改变目标需要确认"], requires_confirmation: true };
@@ -23,6 +24,56 @@ const setupDataSettings = () => render(<PlanDataSettings />);
 afterEach(() => { delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; vi.useRealTimers(); });
 
 describe("planning workbench user paths", () => {
+  it("keeps the full path and scoped warnings when timeline search hides ancestors", async () => {
+    vi.mocked(planService.read).mockResolvedValue({
+      ...initial,
+      goals: [{ id: "g", title: "Direction" }, { id: "child", parent_id: "g", title: "Stage" }] as PlanSnapshot["goals"],
+      projects: [{ id: "p", name: "Project", goal_id: "child" }] as PlanSnapshot["projects"],
+      nodes: [
+        { id: "group", project_id: "p", title: "Group", node_type: "container" },
+        { id: "n", project_id: "p", parent_id: "group", title: "Action", node_type: "task", reference_date: "2030-01-10" },
+        { id: "other", project_id: "p", title: "Other", node_type: "task", metadata_warning: "invalid", reference_date: "2030-01-11" }
+      ] as PlanNode[]
+    });
+    render(<MemoryRouter><PlanningPage view="timeline" liveMaster /></MemoryRouter>);
+    fireEvent.change(await screen.findByPlaceholderText("搜索行动与说明"), { target: { value: "action" } });
+    expect(screen.getByTitle("Direction / Stage / Project / Group / Action")).toBeInTheDocument();
+    expect(screen.queryByText("Other")).toBeNull();
+    expect(screen.getByText("行动元数据需要核对")).toBeVisible();
+    expect(planService.read).toHaveBeenCalledOnce();
+  });
+
+  it("lets a failed folder catalog retry without reloading or discarding the master", async () => {
+    vi.mocked(folderService.getCatalog).mockRejectedValueOnce(new Error("无法加载项目文件夹。"));
+    const user = userEvent.setup();
+    render(<MemoryRouter><PlanningPage view="timeline" liveMaster /></MemoryRouter>);
+    await screen.findByRole("combobox", { name: "计划范围" });
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("无法加载项目文件夹。");
+    await user.click(within(alert).getByRole("button", { name: "重试读取" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(folderService.getCatalog).toHaveBeenCalledTimes(2);
+    expect(planService.read).toHaveBeenCalledOnce();
+  });
+
+  it("loads just the folder catalog for master timeline scope, and no folder data for weekly reference", async () => {
+    folderCatalogMock.value.folders = Array.from({ length: 12 }, (_, i) => ({ id: String(i), name: `Folder ${i}` }));
+    const user = userEvent.setup();
+    const timeline = render(<MemoryRouter><PlanningPage view="timeline" liveMaster /></MemoryRouter>);
+    await user.click(await screen.findByRole("combobox", { name: "计划范围" }));
+    expect(screen.getByRole("option", { name: "Folder 11" })).toBeVisible();
+    expect(folderService.getCatalog).toHaveBeenCalledTimes(1);
+    expect.soft(folderService.load).not.toHaveBeenCalled();
+    timeline.unmount();
+    vi.clearAllMocks();
+
+    setup("weekly");
+    await screen.findByRole("heading", { name: "每周作息参考" });
+    expect(planService.read).toHaveBeenCalledTimes(1);
+    expect.soft(folderService.getCatalog).not.toHaveBeenCalled();
+    expect(folderService.load).not.toHaveBeenCalled();
+  });
+
   it("reflows the live master timeline without resetting a typed date or applying over an external edit", async () => {
     vi.useFakeTimers();
     Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });

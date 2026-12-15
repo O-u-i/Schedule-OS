@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { useI18n } from "../../shared/i18n";
 import type { PlanNode } from "./types";
-import { comparePlanNodes, referenceTitle, type DateWindow } from "./viewDomain";
+import { comparePlanNodes, referenceAnchor, referenceTitle, type DateWindow } from "./viewDomain";
 import { ReferenceStatusControl, type ReferenceStatus } from "./ReferenceStatusControl";
 import { PlanDialog } from "./PlanEditor";
 import { toErrorMessage } from "../../shared/errors";
@@ -11,22 +11,19 @@ import "./plan-timeline.css";
 
 type Stop = { date: string; nodes: PlanNode[] };
 
-function referenceAnchor(node: PlanNode) {
-  return node.reference_date ?? node.planned_start ?? node.scheduled_date ?? node.deadline ?? node.planned_end;
-}
-
 function routeStops(nodes: PlanNode[], window: DateWindow) {
-  const stops = new Map<string, PlanNode[]>([[window.start, []], [window.end, []]]);
-  const add = (date: string | null, node: PlanNode) => {
-    if (!date || date < window.start || date > window.end) return;
-    const existing = stops.get(date) ?? [];
-    if (!existing.some(item => item.id === node.id)) existing.push(node);
-    stops.set(date, existing);
-  };
-  for (const node of nodes.filter(item => item.node_type !== "container").slice().sort(comparePlanNodes)) {
-    add(referenceAnchor(node), node);
+  const stops = new Map<string, Map<string, PlanNode>>([[window.start, new Map()], [window.end, new Map()]]);
+  const visible = nodes.filter(node => {
+    const date = referenceAnchor(node);
+    return node.node_type !== "container" && date && date >= window.start && date <= window.end;
+  });
+  for (const node of visible.sort(comparePlanNodes)) {
+    const date = referenceAnchor(node)!;
+    const stop = stops.get(date) ?? new Map<string, PlanNode>();
+    if (!stop.has(node.id)) stop.set(node.id, node);
+    stops.set(date, stop);
   }
-  return Array.from(stops, ([date, stopNodes]): Stop => ({ date, nodes: stopNodes.sort(comparePlanNodes) })).sort((a, b) => a.date.localeCompare(b.date));
+  return Array.from(stops, ([date, stop]): Stop => ({ date, nodes: [...stop.values()] })).sort((a, b) => a.date.localeCompare(b.date));
 }
 
 interface Props {
@@ -122,7 +119,13 @@ export function PlanTimeline({ nodes, window, statusFor = () => "unseen", onStat
     globalThis.window.addEventListener("keydown", escape);
     dragCleanup.current = cleanup;
   };
-  const card = (node: PlanNode) => <div role="button" tabIndex={0} aria-label={node.title} className={`plan-timeline-reference-card${dragging.id === node.id ? " is-dragging" : ""}`} data-review-state={statusFor(node)} onPointerDown={event => startDrag(node, event)} onDoubleClick={() => open(node)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(node); } }}><strong>{referenceTitle(node.title)}</strong><span className="plan-path-hint" tabIndex={0} title={pathFor(node)} data-path={pathFor(node)} aria-label={pathFor(node)} onDoubleClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>?</span></div>;
+  const card = (node: PlanNode) => {
+    const path = pathFor(node);
+    return <div role="button" tabIndex={0} aria-label={node.title} className={`plan-timeline-reference-card${dragging.id === node.id ? " is-dragging" : ""}`} data-review-state={statusFor(node)} onPointerDown={event => startDrag(node, event)} onDoubleClick={() => open(node)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(node); } }}>
+      <strong>{referenceTitle(node.title)}</strong>
+      <span className="plan-path-hint" tabIndex={0} title={path} data-path={path} aria-label={path} onDoubleClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>?</span>
+    </div>;
+  };
   return <section className="plan-route" aria-label={t("连续时间轴")}>
     <p className="plan-route-caption">{t("沿一条线查看先后；空间不足时自动折行。节点间距不代表时长。")}</p>
     <div className="plan-route-frame" ref={frame} style={{ "--route-columns": columns } as CSSProperties}>

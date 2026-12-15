@@ -1,6 +1,5 @@
 import { useI18n } from "../../shared/i18n";
 import { ReactFlowProvider, type Connection } from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useNavigate, useParams } from "react-router-dom";
 import { ProjectForm } from "../projects/ProjectForm";

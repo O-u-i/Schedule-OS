@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { ReferenceResponse } from "./types";
+export { readMarks, saveMarks, type Mark, type Marks, type ReviewState } from "../../infrastructure/database/referenceMarkStorage";
 
 async function request(action: string, path?: string): Promise<ReferenceResponse> {
   try {
@@ -13,6 +14,7 @@ async function request(action: string, path?: string): Promise<ReferenceResponse
 
 export const referenceService = {
   read: () => request("read"),
+  readWorkspace: () => request("read_workspace"),
   refresh: () => request("refresh"),
   readSchedule: () => request("read_schedule"),
   async chooseAndBind(): Promise<ReferenceResponse | null> {

@@ -1,8 +1,9 @@
 import { parseLocalDate, todayKey } from "../../shared/dates";
 import { publishDataChanged } from "../../infrastructure/events/dataChangeBus";
-import { agendaRepository } from "./agendaRepository";
+import { agendaRepository } from "../../infrastructure/database/agendaRepository";
+import type { RoutineEvent } from "./domain";
+export type { RoutineEvent } from "./domain";
 
-export interface RoutineEvent { id: string; title: string; scheduledDate: string | null; startMinute: number | null; endMinute: number | null; durationMinutes?: number | null; status: "pending" | "scheduled" | "cancelled"; updatedAt: string }
 export interface EventTime { date: string; startMinute: number | null; endMinute: number | null; durationMinutes?: number | null }
 const CALENDAR_DEFAULT_START = 9 * 60;
 export class AgendaSavedError extends Error {

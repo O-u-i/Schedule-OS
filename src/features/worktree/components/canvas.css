@@ -1,3 +1,5 @@
+@import "@xyflow/react/dist/style.css";
+
 /* Original canvas treatment: quiet drawing surface, deliberate controls, legible state. */
 .canvas-surface {
   position: relative;

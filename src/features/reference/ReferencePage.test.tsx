@@ -6,7 +6,10 @@ import { ReferencePage } from "./ReferencePage";
 import { referenceService } from "./referenceService";
 import type { ReferenceOutlineDocument, ReferenceSchedulePackage } from "./types";
 
-vi.mock("./referenceService", () => ({ referenceService: { read: vi.fn(), refresh: vi.fn(), chooseAndBind: vi.fn(), readSchedule: vi.fn() } }));
+vi.mock(import("./referenceService"), async original => ({
+  ...await original(),
+  referenceService: { read: vi.fn(), readWorkspace: vi.fn(), refresh: vi.fn(), chooseAndBind: vi.fn(), readSchedule: vi.fn() }
+}));
 
 const outline: ReferenceOutlineDocument = {
   version: "new", generated_at: "2026-10-29T00:00:00Z", themes: [{
@@ -34,11 +37,34 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(referenceService.read).mockResolvedValue(empty);
   vi.mocked(referenceService.refresh).mockResolvedValue(empty);
-  vi.mocked(referenceService.readSchedule).mockResolvedValue({ document: null, schedule: null, error: null, source_id: "a".repeat(64) });
+  vi.mocked(referenceService.readWorkspace).mockResolvedValue(empty);
 });
 afterEach(() => vi.useRealTimers());
 
 describe("read-only reference views", () => {
+  it("loads focus with a single native request rather than two independent snapshots", async () => {
+    setup("/");
+    expect(await screen.findByText("暂无参考排期")).toBeVisible();
+    expect(referenceService.readWorkspace).toHaveBeenCalledOnce();
+    expect(referenceService.read).not.toHaveBeenCalled();
+    expect(referenceService.readSchedule).not.toHaveBeenCalled();
+  });
+  it("does not parse collapsed focus notes before the user opens the stage", async () => {
+    const source = structuredClone(outline);
+    source.themes[0].projects[0].stages[0].content = "**Synthetic note**";
+    vi.mocked(referenceService.readWorkspace).mockResolvedValue({ ...empty, schedule: {
+      version: 1, outline_version: "new", generated_at: source.generated_at, outline: source,
+      items: [{ id: "item", theme_id: "study", project_id: "course", stage_id: "assignments", start: "2026-11-02", end: null }],
+      focus: ["item"]
+    } });
+    setup("/");
+    const button = await screen.findByRole("button", { name: "Assignments" });
+    expect(document.querySelector(".reference-markdown")).toBeNull();
+    await userEvent.click(button);
+    await act(() => vi.dynamicImportSettled());
+    expect(await screen.findByText("Synthetic note")).toBeVisible();
+    expect(screen.getByText("Synthetic note").tagName).toBe("STRONG");
+  });
   it("shows topic cards and opens their stages without writing actual progress", async () => {
     const user = userEvent.setup();
     setup("/plan");
@@ -73,7 +99,7 @@ describe("read-only reference views", () => {
     oldOutline.version = "old";
     oldOutline.themes[0].projects[0].stages[0].title = "Old phase";
     const schedule: ReferenceSchedulePackage = { version: 1, outline_version: "old", generated_at: "2026-10-28T00:00:00Z", outline: oldOutline, items: [{ id: "i", theme_id: "study", project_id: "course", stage_id: "assignments", start: "2026-11-01", end: null }], focus: ["i"] };
-    vi.mocked(referenceService.readSchedule).mockResolvedValue({ document: null, schedule, error: null, source_id: "a".repeat(64) });
+    vi.mocked(referenceService.readWorkspace).mockResolvedValue({ ...empty, schedule });
     setup("/timeline");
     expect(await screen.findByText("排期尚未对齐新大纲")).toBeVisible();
     expect(screen.getByText("Old phase")).toBeVisible();
@@ -86,7 +112,7 @@ describe("read-only reference views", () => {
       { id: "i1", theme_id: "study", project_id: "course", stage_id: "assignments", start: "2026-11-01", end: "2026-11-04" },
       { id: "i2", theme_id: "study", project_id: "course", stage_id: "assignments", start: "2026-12-01", end: null }
     ], focus: ["i2"] };
-    vi.mocked(referenceService.readSchedule).mockResolvedValue({ document: null, schedule, error: null, source_id: "a".repeat(64) });
+    vi.mocked(referenceService.readWorkspace).mockResolvedValue({ ...empty, schedule });
     setup("/timeline");
     expect(await screen.findByRole("heading", { name: "2026-11-01" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "2026-12-01" })).toBeVisible();
@@ -111,7 +137,7 @@ describe("read-only reference views", () => {
       ]
     };
     const original = structuredClone(schedule);
-    vi.mocked(referenceService.readSchedule).mockResolvedValue({ ...empty, document: null, schedule });
+    vi.mocked(referenceService.readWorkspace).mockResolvedValue({ ...empty, schedule });
     setup("/timeline");
     const past = within((await screen.findByRole("heading", { name: "2026-10-28" })).closest("section")!);
     expect(past.getByText("Assignments")).toBeVisible();
@@ -142,7 +168,7 @@ describe("read-only reference views", () => {
       items: entries.map(({ id, start, end }) => ({ id, theme_id: "study", project_id: "course", stage_id: id, start, end }))
     };
     const original = structuredClone(schedule);
-    vi.mocked(referenceService.readSchedule).mockResolvedValue({ ...empty, document: null, schedule });
+    vi.mocked(referenceService.readWorkspace).mockResolvedValue({ ...empty, schedule });
     setup("/");
     await act(async () => {});
 
@@ -199,7 +225,7 @@ describe("read-only reference views", () => {
 
   it("retains a cached schedule when package refresh returns an error", async () => {
     const cached: ReferenceSchedulePackage = { version: 1, outline_version: "new", generated_at: "2026-10-29T00:00:00Z", outline, items: [{ id: "i", theme_id: "study", project_id: "course", stage_id: "assignments", start: "2026-11-01", end: "2026-11-04" }], focus: ["i"] };
-    vi.mocked(referenceService.readSchedule).mockResolvedValue({ document: null, schedule: cached, error: "排期文件损坏", source_id: "a".repeat(64) });
+    vi.mocked(referenceService.readWorkspace).mockResolvedValue({ ...empty, schedule: cached, error: "排期文件损坏" });
     setup("/");
     expect(await screen.findByRole("alert")).toHaveTextContent("排期文件损坏");
     expect(screen.getByText("Assignments")).toBeVisible();
@@ -208,7 +234,7 @@ describe("read-only reference views", () => {
   });
 
   it("offers source selection from the default upcoming page when no outline is bound", async () => {
-    vi.mocked(referenceService.read).mockResolvedValue({ document: null, schedule: null, error: null, source_id: null });
+    vi.mocked(referenceService.readWorkspace).mockResolvedValue({ document: null, schedule: null, error: null, source_id: null });
     setup("/");
     expect(await screen.findByText("尚未选择大纲")).toBeVisible();
     expect(screen.getByRole("button", { name: "选择大纲" })).toBeVisible();
@@ -220,7 +246,7 @@ describe("read-only reference views", () => {
     expect(await screen.findByText("暂无参考排期")).toBeVisible();
     unmount();
     const schedule: ReferenceSchedulePackage = { version: 1, outline_version: "new", generated_at: "2026-10-29T00:00:00Z", outline, items: [], focus: [] };
-    vi.mocked(referenceService.readSchedule).mockResolvedValue({ document: null, schedule, error: null, source_id: "a".repeat(64) });
+    vi.mocked(referenceService.readWorkspace).mockResolvedValue({ ...empty, schedule });
     setup("/timeline");
     expect(await screen.findByText("暂无排期阶段")).toBeVisible();
     expect(screen.getByRole("link", { name: "查看目标大纲" })).toHaveAttribute("href", "/plan");
@@ -228,7 +254,7 @@ describe("read-only reference views", () => {
 
   it("does not substitute outline dates for undated schedule items", async () => {
     const schedule: ReferenceSchedulePackage = { version: 1, outline_version: "new", generated_at: "2026-10-29T00:00:00Z", outline, items: [{ id: "i", theme_id: "study", project_id: "course", stage_id: "assignments", start: null, end: null }], focus: [] };
-    vi.mocked(referenceService.readSchedule).mockResolvedValue({ document: null, schedule, error: null, source_id: "a".repeat(64) });
+    vi.mocked(referenceService.readWorkspace).mockResolvedValue({ ...empty, schedule });
     setup("/timeline");
     expect(await screen.findByRole("heading", { name: "时间未定" })).toBeVisible();
     expect(screen.queryByText("November")).not.toBeInTheDocument();
@@ -236,7 +262,7 @@ describe("read-only reference views", () => {
 
   it("keeps the focus view empty without explicit focus and links to the outline", async () => {
     const schedule: ReferenceSchedulePackage = { version: 1, outline_version: "new", generated_at: "2026-10-29T00:00:00Z", outline, items: [{ id: "i", theme_id: "study", project_id: "course", stage_id: "assignments", start: "2026-11-01", end: null }], focus: [] };
-    vi.mocked(referenceService.readSchedule).mockResolvedValue({ document: null, schedule, error: null, source_id: "a".repeat(64) });
+    vi.mocked(referenceService.readWorkspace).mockResolvedValue({ ...empty, schedule });
     setup("/");
     expect(await screen.findByText("暂无近期重点")).toBeVisible();
     expect(screen.queryByText("Assignments")).not.toBeInTheDocument();

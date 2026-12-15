@@ -1,8 +1,8 @@
 import { useI18n } from "../../../shared/i18n";
 import type { MonthGrid } from "../../../shared/dates";
 import { addDays, parseLocalDate, toLocalDateKey, todayKey } from "../../../shared/dates";
-import type { ProjectSchedule } from "../domain";
-import type { CSSProperties, DragEvent as ReactDragEvent, KeyboardEvent } from "react";
+import { groupByScheduledDate, type ProjectSchedule } from "../domain";
+import { useMemo, type CSSProperties, type DragEvent as ReactDragEvent, type KeyboardEvent } from "react";
 import type { RoutineEvent } from "../../routine/agendaService";
 import { hasAgendaDragType, writeAgendaDrag } from "../../routine/agendaDrag";
 import { referenceClock } from "../../planning/weeklyReferenceDomain";
@@ -37,7 +37,7 @@ export function MonthCalendar({
   pointerOverDate,
   dropPulseDate,
   animated,
-  routineEvents = [],
+  routineEvents,
   onOpenRoutine,
   agendaDropDate = "",
   onAgendaDragOver,
@@ -46,8 +46,20 @@ export function MonthCalendar({
 }: MonthCalendarProps) {
   const { t, locale } = useI18n();
   const today = todayKey();
-  const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: "full" });
-  const weekdayFormat = new Intl.DateTimeFormat(locale, { weekday: "short" });
+  const agendaByDate = useMemo(() => groupByScheduledDate(
+    routineEvents?.filter(item => item.status === "scheduled") ?? []
+  ), [routineEvents]);
+  const days = useMemo(() => {
+    const format = new Intl.DateTimeFormat(locale, { dateStyle: "full" });
+    return range.days.map(date => {
+      const value = parseLocalDate(date);
+      return { date, day: value.getDate(), dateLabel: format.format(value) };
+    });
+  }, [locale, range.days]);
+  const weekdays = useMemo(() => {
+    const format = new Intl.DateTimeFormat(locale, { weekday: "short" });
+    return WEEKDAY_DATES.map(day => format.format(new Date(2026, 0, day)));
+  }, [locale]);
   const selectedVisible = range.days.includes(selectedDate);
   const selectWithKeyboard = (event: KeyboardEvent<HTMLButtonElement>, date: string) => {
     const offsets: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
@@ -64,18 +76,16 @@ export function MonthCalendar({
   return (
     <section
       className={`calendar ${animated ? "is-drag-animated" : ""}`}
-      aria-label={t("{month}月历", { month: new Intl.DateTimeFormat(locale, { year: "numeric", month: "long" }).format(parseLocalDate(`${range.monthKey}-01`)) })}
+      aria-label={t("{month}月历", { month: range.title })}
     >
       <div className="calendar__weekdays">
-        {WEEKDAY_DATES.map((day) => <span key={day}>{weekdayFormat.format(new Date(2026, 0, day))}</span>)}
+        {weekdays.map((label, index) => <span key={WEEKDAY_DATES[index]}>{label}</span>)}
       </div>
       <div className="calendar__grid">
-        {range.days.map((date) => {
+        {days.map(({ date, day, dateLabel }) => {
           const items = byDate.get(date) ?? [];
-          const oneOffs = routineEvents.filter(item => item.status === "scheduled" && item.scheduledDate === date);
+          const oneOffs = agendaByDate.get(date) ?? [];
           const currentMonth = date.startsWith(range.monthKey);
-          const day = parseLocalDate(date).getDate();
-          const dateLabel = dateFormat.format(parseLocalDate(date));
           return (
             <div
               key={date}

@@ -1,12 +1,13 @@
 import { useI18n } from "../shared/i18n";
 import { lazy, Suspense, useState } from "react";
 import { createHashRouter, createRoutesFromElements, Navigate, Route, RouterProvider } from "react-router-dom";
-import { SchedulePage } from "../features/schedule/SchedulePage";
-import { SettingsPage } from "../features/settings/SettingsPage";
-import { PlanningPage } from "../features/planning/PlanningPage";
 import { ReferencePage } from "../features/reference/ReferencePage";
 import { AppShell } from "./AppShell";
-import { ErrorBoundary, FatalError } from "./ErrorBoundary";
+import { FatalError } from "./ErrorBoundary";
+
+const SchedulePage = lazy(() => import("../features/schedule/SchedulePage").then(m => ({ default: m.SchedulePage })));
+const SettingsPage = lazy(() => import("../features/settings/SettingsPage").then(m => ({ default: m.SettingsPage })));
+const PlanningPage = lazy(() => import("../features/planning/PlanningPage").then(m => ({ default: m.PlanningPage })));
 
 const WorkTreePage = lazy(() =>
   import("../features/worktree/WorkTreePage").then((module) => ({
@@ -41,5 +42,5 @@ export function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
   )));
-  return <ErrorBoundary><RouterProvider router={router} /></ErrorBoundary>;
+  return <RouterProvider router={router} />;
 }
